@@ -11,6 +11,9 @@ dist/
 *.db-wal
 reports.json
 
+# Local-only agent handoff (kept on disk, not published)
+/HANDOFF.md
+
 # Environment variables & secrets
 .env
 .env.*
