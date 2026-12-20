@@ -2,7 +2,7 @@
 
 > 面向后续接手开发 / 维护 / 部署的 AI Agent 或工程师。  
 > 项目路径：`D:\Vibecoding\music top10`  
-> 最后更新：2026-12-20（Round 24：选歌台试听匹配、网易云全量导入与旧短链补齐）
+> 最后更新：2026-12-20（Round 25：修复创建页黑屏与总览 CD 书脊对比度）
 
 ---
 
@@ -44,7 +44,7 @@ D:\Vibecoding\music top10\
 ├── vite.config.ts                      # Tailwind v4 + Hono API 中间件 + manualChunks 拆包
 ├── server/
 │   ├── app.ts                          # 核心 API（health/search/playlist/audio/reports + 限流 + 清洗）
-│   ├── prod.ts                         # 生产静态服务 + Gzip + 安全响应头 + 路径穿越防护
+│   ├── prod.ts                         # 生产静态服务 + Gzip + 安全响应头 + 路径穿越防护 + 旧标签页懒加载块自恢复
 │   ├── db.ts                           # node:sqlite 持久化（data/reports.db，支持 JSON 降级）
 │   ├── proxy.ts                        # /api/proxy/image 与 /api/proxy/audio 白名单防 SSRF 代理
 │   ├── previewResolver.ts              # 试听匹配编排：4 并发、单首 4.5s、总预算 6s
@@ -67,6 +67,7 @@ D:\Vibecoding\music top10\
     │   ├── studio/
     │   │   └── CreatorStudio.tsx       # 选歌工作台（导入/搜索/手动添加 + 自动/行内试听匹配 + 拖拽排序 + 预加载）
     │   └── ui/
+    │       ├── AppErrorBoundary.tsx    # 全局错误边界：chunk 失败自动重载一次，失败时显示恢复面板
     │       ├── KineticText.tsx         # 首页标题（无状态；波浪动效仅在桌面端 hover 生效）
     │       ├── InteractiveHoverButton.tsx
     │       ├── AnimatedBgToggler.tsx   # 纯图标圆形 View Transition 背景切换
@@ -76,6 +77,7 @@ D:\Vibecoding\music top10\
         ├── audioEngine.ts              # 纯透传 Web Audio 引擎 + 12 条 Blob 预取缓存 + 自然淡入淡出
         ├── receiptPosterRenderer.ts    # 平整无折痕、带 10 张封面缩略图、无条形码的小票 PNG 生成
         ├── cdShelfCaptureRenderer.ts   # 总览专辑陈列局部截图 PNG 渲染
+        ├── cdSpineTheme.ts             # CD 书脊背景/分区墨色统一计算（现场与截图共用，WCAG 对比度）
         ├── colorPalette.ts             # 封面主色提取（paletteVersion = 3）
         ├── shareCodec.ts               # LZString #d=... 无状态分享快照兜底（保留 plv）
         ├── clipboard.ts                # Clipboard API + textarea execCommand 回退
@@ -119,6 +121,11 @@ D:\Vibecoding\music top10\
    - 单首匹配总预算 4.5s、单次上游调用 1.8s、最多 5 次上游调用；禁止缓存超时/错误状态；确实无结果才写 30 分钟内存负缓存。
    - `?hydrate=1` 必须 `no-store` 且走独立限流；App 仅在报告确实缺 `previewUrl` 时才请求补齐，普通 GET 保持 `max-age=300`。
    - 选歌台已查无试听的曲目在本次会话内保持禁用淡化态，不再自动重试。
+10. **创建页黑屏容错**：
+    - `CreatorStudio` 是懒加载 chunk；部署替换旧资产后，旧标签页的 `import()` 会失败。必须保留 `AppErrorBoundary`，chunk 失败时先按 30 秒冷却自动整页刷新一次，仍失败则显示恢复面板，绝不能留黑屏。
+    - `server/prod.ts` 对缺失的 `/assets/*.js` 不能回退到 `index.html`；应返回一次性的自刷新模块（同样带 30 秒冷却），让没有新错误边界的旧标签页也能自愈。其他缺失的 `/assets/*` 返回 404。
+11. **CD 书脊墨色**：不得再用单个 `palette[1]` 的亮度决定整条书脊所有文字的颜色。总览背景是竖向渐变，文字按画家/歌名/底部编号分区后，需用 `getCdSpineTheme` 按竖向区域采样 WCAG 对比度；现场渲染与 `cdShelfCaptureRenderer` 截图导出必须共用该 theme。年份从 `year` prop 读取，禁止硬编码。
+    - `src/index.css` 的 `text-size-adjust: 100%` 是刻意设置，用于防止移动端 WebView 自动放大导致书脊细字掉字。
 
 ---
 
@@ -161,3 +168,25 @@ D:\Vibecoding\music top10\
 - **接口**：`/api/audio/resolve` 限流 `30 → 60 / 5min`，结果增加 `status`；`GET /api/reports/:id?hydrate=1` 为旧短链补齐缺失试听并写回，`no-store` + 独立 `30 / 5min` 限流。
 - **选歌台**：导入后自动匹配前 8 首缺失试听；其余行提供「匹配试听」音符图标，匹配中显示转圈，无结果后淡化禁用；加入 Top 10 时对仍未匹配的曲目补一次。
 - **验证样本**（2026-12-20）：歌单 `8373015846` 导入 116/116；669 首歌单截断至 300；《No Broke Boys》不再错配；《oh yeah?》《Always》均匹配到原曲；旧报告补齐 10/10；hydrate 与 resolve 限流均实测命中 429；Headless Chrome 验证了自动匹配 loading、手动匹配、加入时匹配、无试听禁用态与手机端无横向溢出。
+
+---
+
+## 10. Round 25：创建页黑屏与 CD 书脊对比度（2026-12-20）
+
+- **黑屏根因**：首页/终场点击「制作我的 Top 10」时才会加载 `CreatorStudio` 懒加载 chunk；部署替换旧 chunk 后，旧标签页的 `import()` 失败。此前没有 ErrorBoundary，React.lazy 拒绝会卸载整棵组件树，只剩黑底。已用 CDP 让该 chunk 请求失败稳定复现。
+- **黑屏修复**：
+  - `src/components/ui/AppErrorBoundary.tsx` 包住整棵 `App`。chunk 加载失败时先自动整页刷新一次（`sessionStorage` 30 秒冷却防循环）；冷却内再失败、离线或其他渲染异常则显示带「重新加载 / 返回首页 / 查看错误信息」的恢复面板。
+  - 正常 chunk 更新场景：生产服务对缺失的 `/assets/*.js` 返回一段一次性自刷新 JS 模块，旧标签页即使还没有新 ErrorBoundary 也能自动刷新；缺失的其他 `/assets/*` 返回 404（而不是回退 index.html）。
+- **CD 书脊根因**：书脊纸面是从 `palette[1]` 到 `palette[0]` 的竖向渐变，但旧逻辑只用 `palette[1]` 一个颜色定全条墨色。亮色顶部选中深色字后，沿竖向流下的歌手中段、歌名和底部年份逐渐被深色渐变吞掉，视觉上就像只剩首字、编号/年份消失。截图里的「09 编号消失 / 08 年份过淡」属于同一问题。
+- **CD 书脊修复**：
+  - 新增 `src/utils/cdSpineTheme.ts`，为 artist / title / stamp 三个竖向区域分别在渐变色带取样，用 WCAG 相对亮度选黑/白墨色与次级透明度；现场渲染与 `cdShelfCaptureRenderer` 截图导出共用。
+  - CD 底部年份改为读取 `FinaleCdCollection` 的 `year` prop（不再硬编码 2026）。
+  - `index.css` 增加 `text-size-adjust: 100%`，避免移动端 WebView 自动字体放大继续压坏书脊微排版。
+- **验证**（2026-12-20，本地生产构建）：
+  - `npm run build` 通过；`npm run verify:api` 全部通过；网易云示例歌单重新导入仍为 116/116。
+  - CDP 用 Fetch 让首次 `CreatorStudio` 请求失败：自动整页刷新后第二次成功进入选歌台（2 次被拦截）。
+  - 持续让所有 `CreatorStudio` 请求失败：冷却后显示错误恢复面板而非黑屏；关闭故障注入后点「重新加载」恢复选歌台。
+  - 请求不存在的 `/assets/CreatorStudio-legacy-tab.js`：服务返回 `application/javascript; no-store` 的自刷新模块；页面发生一次 reload 并设置 30 秒冷却。
+  - 合成的亮黄绿→近黑渐变测试报告：旧构建出现 09 编号不可见、08 年份过淡；修复后编号/年份恢复，歌手与歌名全程可见。现场 390/480 宽度无横向溢出，截图导出 PNG 编号/年份完整。
+  - WebKit（480×844，iPhone 视口）进入总览无 JS 异常；页面 `scrollWidth === innerWidth`。
+  - 终场「我也要做」按钮正常切换到 `/create` 选歌台；现有 116 首歌单导入与试听匹配链路未受影响。

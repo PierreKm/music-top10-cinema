@@ -1,5 +1,6 @@
 import type { PaletteColors, TrackItem } from '../types/music';
-import { getFallbackPalette, hexToRgb } from './colorPalette';
+import { getCdSpineTheme } from './cdSpineTheme';
+import { getFallbackPalette } from './colorPalette';
 import { getProxiedImageUrl } from './mediaUrl';
 
 export interface CdShelfCaptureOptions {
@@ -9,21 +10,6 @@ export interface CdShelfCaptureOptions {
   isExpanded: boolean;
   selectedRank: number | null;
   sourceCanvas?: HTMLCanvasElement | null;
-}
-
-function getLuminance(hex: string): number {
-  const [r, g, b] = hexToRgb(hex);
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-
-function blendHex(a: string, b: string, ratio: number): string {
-  const [r1, g1, b1] = hexToRgb(a);
-  const [r2, g2, b2] = hexToRgb(b);
-  const c = (v: number) =>
-    Math.max(0, Math.min(255, Math.round(v)))
-      .toString(16)
-      .padStart(2, '0');
-  return `#${c(r1 + (r2 - r1) * ratio)}${c(g1 + (g2 - g1) * ratio)}${c(b1 + (b2 - b1) * ratio)}`;
 }
 
 function loadCoverImage(url: string): Promise<HTMLImageElement | null> {
@@ -237,17 +223,8 @@ function drawCdSpine(
 ) {
   const radius = Math.max(8, Math.round(w * 0.12));
   const capH = Math.round(h * 0.056);
-  const variant = (track.rank - 1) % 4;
-  const vividBg = blendHex(palette[2], palette[3], 0.45);
-
-  let isLightBg = false;
-  if (variant === 2) isLightBg = true;
-  else if (variant === 0) isLightBg = getLuminance(palette[1]) > 148;
-  else if (variant === 3) isLightBg = getLuminance(vividBg) > 148;
-
-  const inkPrimary = isLightBg ? '#15161b' : '#f7f5f0';
-  const inkMuted = isLightBg ? 'rgba(21,22,27,0.68)' : 'rgba(247,245,240,0.78)';
-  const ruleColor = isLightBg ? 'rgba(21,22,27,0.22)' : 'rgba(255,255,255,0.28)';
+  const theme = getCdSpineTheme(palette, track.rank, Boolean(img));
+  const { variant, artistInk, titleInk, stampInk, ruleColor } = theme;
 
   // Drop shadow
   ctx.save();
@@ -271,20 +248,12 @@ function drawCdSpine(
   const ph = h - capH * 2;
 
   const paperGrad = ctx.createLinearGradient(px, py, px, py + ph);
-  if (variant === 0) {
-    paperGrad.addColorStop(0, palette[1]);
-    paperGrad.addColorStop(1, palette[0]);
-    ctx.fillStyle = paperGrad;
-  } else if (variant === 2) {
-    paperGrad.addColorStop(0, '#efede6');
-    paperGrad.addColorStop(1, '#dedbd0');
-    ctx.fillStyle = paperGrad;
-  } else if (variant === 3) {
-    paperGrad.addColorStop(0, vividBg);
-    paperGrad.addColorStop(1, palette[1]);
-    ctx.fillStyle = paperGrad;
-  } else {
+  if (variant === 1) {
     ctx.fillStyle = palette[0];
+  } else {
+    paperGrad.addColorStop(0, theme.topBg);
+    paperGrad.addColorStop(1, theme.bottomBg);
+    ctx.fillStyle = paperGrad;
   }
   ctx.fillRect(px, py, pw, ph);
 
@@ -337,21 +306,21 @@ function drawCdSpine(
   if (!isCompressed) {
     const ruleW = Math.round(pw * 0.56);
     const rx = px + (pw - ruleW) / 2;
-    ctx.fillStyle = inkPrimary;
+    ctx.fillStyle = stampInk.primary;
     ctx.globalAlpha = 0.58;
     ctx.fillRect(rx, stampTop + 14, ruleW, 1.5);
     ctx.fillRect(rx, stampTop + 19, ruleW, 1.5);
     ctx.globalAlpha = 1;
   }
 
-  ctx.fillStyle = inkPrimary;
+  ctx.fillStyle = stampInk.primary;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.font = `700 ${isCompressed ? 16 : 20}px "JetBrains Mono", monospace`;
   ctx.fillText(String(track.rank).padStart(2, '0'), x + w / 2, stampTop + stampH * (isCompressed ? 0.54 : 0.5));
 
   if (!isCompressed) {
-    ctx.globalAlpha = 0.62;
+    ctx.fillStyle = stampInk.muted;
     ctx.font = `500 13px "JetBrains Mono", monospace`;
     ctx.fillText(String(year), x + w / 2, stampTop + stampH * 0.78);
     ctx.globalAlpha = 1;
@@ -369,7 +338,7 @@ function drawCdSpine(
     const artistStr = truncateText(ctx, track.artist, artistMax);
     ctx.translate(centerX, textTop);
     ctx.rotate(Math.PI / 2);
-    ctx.fillStyle = inkMuted;
+    ctx.fillStyle = artistInk.muted;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillText(artistStr, 0, 0);
@@ -382,7 +351,7 @@ function drawCdSpine(
   const titleStr = truncateText(ctx, track.title, titleMax);
   ctx.translate(centerX, textBottom);
   ctx.rotate(Math.PI / 2);
-  ctx.fillStyle = inkPrimary;
+  ctx.fillStyle = titleInk.primary;
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
   ctx.fillText(titleStr, 0, 0);

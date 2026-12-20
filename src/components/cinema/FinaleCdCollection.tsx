@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Camera, Check, LayoutGrid, Loader2, Rows3 } from 'lucide-react';
 import type { PaletteColors, TrackItem } from '../../types/music';
 import { renderCdShelfCapture } from '../../utils/cdShelfCaptureRenderer';
-import { getFallbackPalette, hexToRgb } from '../../utils/colorPalette';
+import { getCdSpineTheme } from '../../utils/cdSpineTheme';
+import { getFallbackPalette } from '../../utils/colorPalette';
 import { getProxiedImageUrl } from '../../utils/mediaUrl';
 
 interface FinaleCdCollectionProps {
@@ -84,18 +85,6 @@ function computeRackLayout(viewportWidth: number, viewportHeight: number): RackL
     compressedSpineW,
     frontCaseW: Math.min(openSlotW - 6, Math.round(rackH * 1.02)),
   };
-}
-
-function getLuminance(hex: string): number {
-  const [r, g, b] = hexToRgb(hex);
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-
-function blendHex(a: string, b: string, ratio: number): string {
-  const [r1, g1, b1] = hexToRgb(a);
-  const [r2, g2, b2] = hexToRgb(b);
-  const c = (v: number) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
-  return `#${c(r1 + (r2 - r1) * ratio)}${c(g1 + (g2 - g1) * ratio)}${c(b1 + (b2 - b1) * ratio)}`;
 }
 
 interface AcrylicCdCaseCardProps {
@@ -204,6 +193,7 @@ function AcrylicCdCaseCard({
 interface TaylorCdSpineProps {
   track: TrackItem;
   palette: PaletteColors;
+  year: number;
   capH: number;
   isCompressed: boolean;
   isLocked: boolean;
@@ -213,25 +203,13 @@ interface TaylorCdSpineProps {
  * Photorealistic taylor.fyi/top-style CD jewel-case spine with molded clear end-caps,
  * 4 rotating record-label paper insert styles, auto contrast ink, and acrylic glare.
  */
-function TaylorCdSpine({ track, palette, capH, isCompressed, isLocked }: TaylorCdSpineProps) {
+function TaylorCdSpine({ track, palette, year, capH, isCompressed, isLocked }: TaylorCdSpineProps) {
   const proxiedCover = track.coverUrl ? getProxiedImageUrl(track.coverUrl) : '';
-  const variant = (track.rank - 1) % 4;
-  const vividBg = useMemo(() => blendHex(palette[2], palette[3], 0.45), [palette]);
-
-  let isLightBg = false;
-  if (variant === 2) {
-    isLightBg = true;
-  } else if (variant === 0) {
-    isLightBg = getLuminance(palette[1]) > 148;
-  } else if (variant === 3) {
-    isLightBg = getLuminance(vividBg) > 148;
-  } else {
-    isLightBg = false;
-  }
-
-  const inkPrimary = isLightBg ? '#15161b' : '#f7f5f0';
-  const inkMuted = isLightBg ? 'rgba(21,22,27,0.68)' : 'rgba(247,245,240,0.78)';
-  const ruleColor = isLightBg ? 'rgba(21,22,27,0.22)' : 'rgba(255,255,255,0.28)';
+  const theme = useMemo(
+    () => getCdSpineTheme(palette, track.rank, Boolean(proxiedCover)),
+    [palette, track.rank, proxiedCover],
+  );
+  const { variant, artistInk, titleInk, stampInk, ruleColor } = theme;
 
   const textSizeClass = isCompressed
     ? 'text-[8.5px]'
@@ -270,13 +248,9 @@ function TaylorCdSpine({ track, palette, capH, isCompressed, isLocked }: TaylorC
           top: capH,
           bottom: capH,
           background:
-            variant === 0
-              ? `linear-gradient(180deg, ${palette[1]} 0%, ${palette[0]} 100%)`
-              : variant === 2
-                ? 'linear-gradient(180deg, #efede6 0%, #dedbd0 100%)'
-                : variant === 3
-                  ? `linear-gradient(180deg, ${vividBg} 0%, ${palette[1]} 100%)`
-                  : palette[0],
+            variant === 1
+              ? palette[0]
+              : `linear-gradient(180deg, ${theme.topBg} 0%, ${theme.bottomBg} 100%)`,
         }}
       >
         {variant === 0 && proxiedCover && (
@@ -330,12 +304,16 @@ function TaylorCdSpine({ track, palette, capH, isCompressed, isLocked }: TaylorC
         {/* Vertical Record-Label Typography Block */}
         <div
           className="relative z-10 flex min-h-0 w-full flex-1 flex-col items-center justify-between py-3"
-          style={{ color: inkPrimary }}
+          style={{ color: titleInk.primary }}
         >
           {!isCompressed && (
             <span
               className={`max-h-[42%] overflow-hidden text-ellipsis whitespace-nowrap font-medium tracking-[0.04em] ${artistSizeClass}`}
-              style={{ writingMode: 'vertical-rl', textOrientation: 'mixed', color: inkMuted }}
+              style={{
+                writingMode: 'vertical-rl',
+                textOrientation: 'mixed',
+                color: artistInk.muted,
+              }}
             >
               {track.artist}
             </span>
@@ -343,7 +321,11 @@ function TaylorCdSpine({ track, palette, capH, isCompressed, isLocked }: TaylorC
 
           <span
             className={`max-h-[62%] overflow-hidden text-ellipsis whitespace-nowrap font-bold tracking-tight ${textSizeClass}`}
-            style={{ writingMode: 'vertical-rl', textOrientation: 'mixed', color: inkPrimary }}
+            style={{
+              writingMode: 'vertical-rl',
+              textOrientation: 'mixed',
+              color: titleInk.primary,
+            }}
           >
             {track.title}
           </span>
@@ -352,12 +334,12 @@ function TaylorCdSpine({ track, palette, capH, isCompressed, isLocked }: TaylorC
         {/* Bottom Catalog / Rank Stamp */}
         <div
           className="relative z-10 flex w-full shrink-0 flex-col items-center gap-1 pt-1.5 pb-2"
-          style={{ borderTop: `1px solid ${ruleColor}`, color: inkPrimary }}
+          style={{ borderTop: `1px solid ${ruleColor}`, color: stampInk.primary }}
         >
           {!isCompressed && (
             <div className="flex w-[58%] flex-col gap-[2px] opacity-60">
-              <div className="h-[1px] w-full" style={{ backgroundColor: inkPrimary }} />
-              <div className="h-[1px] w-full" style={{ backgroundColor: inkPrimary }} />
+              <div className="h-[1px] w-full" style={{ backgroundColor: stampInk.primary }} />
+              <div className="h-[1px] w-full" style={{ backgroundColor: stampInk.primary }} />
             </div>
           )}
           <span
@@ -368,8 +350,11 @@ function TaylorCdSpine({ track, palette, capH, isCompressed, isLocked }: TaylorC
             {String(track.rank).padStart(2, '0')}
           </span>
           {!isCompressed && (
-            <span className="font-mono-num text-[7px] leading-none tracking-[0.12em] uppercase opacity-60">
-              2026
+            <span
+              className="font-mono-num text-[7px] leading-none tracking-[0.12em]"
+              style={{ color: stampInk.muted }}
+            >
+              {year}
             </span>
           )}
         </div>
@@ -758,6 +743,7 @@ export function FinaleCdCollection({
                       <TaylorCdSpine
                         track={track}
                         palette={palette}
+                        year={year}
                         capH={layout.capH}
                         isCompressed={isCompressed}
                         isLocked={isLocked}

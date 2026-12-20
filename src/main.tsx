@@ -21,10 +21,13 @@ import '@fontsource/courier-prime/latin-700.css';
 import '@fontsource/caveat/latin-600.css';
 import '@fontsource/caveat/latin-700.css';
 import App from './App';
+import { AppErrorBoundary } from './components/ui/AppErrorBoundary';
 import './index.css';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <AppErrorBoundary>
+      <App />
+    </AppErrorBoundary>
   </StrictMode>,
 );

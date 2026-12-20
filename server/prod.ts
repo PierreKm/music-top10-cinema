@@ -29,6 +29,26 @@ app.route('/', apiApp);
 
 const distDir = path.resolve(process.cwd(), 'dist');
 
+// A browser tab loaded before a new deployment still references the previous
+// hashed lazy chunks. If one of those .js files is requested from the new
+// deployment, reply with a tiny module that refreshes the tab once (guarded)
+// instead of the SPA index.html. This lets stale tabs recover even when their
+// own JS predates the app-level error boundary.
+const STALE_CHUNK_RECOVERY_JS = `
+(function () {
+  try {
+    var key = 'music-top10:chunk-reload-at';
+    var last = Number(window.sessionStorage.getItem(key) || '0');
+    if (!Number.isFinite(last) || Date.now() - last >= 30000) {
+      window.sessionStorage.setItem(key, String(Date.now()));
+      console.warn('[music-top10] A newer build is available; reloading.');
+      window.location.reload();
+    }
+  } catch (_) {}
+  throw new Error('This build asset is no longer available. Reload the page.');
+})();
+`;
+
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
@@ -83,6 +103,22 @@ app.get('*', (c) => {
       },
     });
   }
+  const isAssetRequest = relPath.startsWith('assets/') || relPath.startsWith('assets\\');
+  if (isAssetRequest) {
+    const ext = path.extname(relPath).toLowerCase();
+    if (ext === '.js' || ext === '.mjs') {
+      return new Response(STALE_CHUNK_RECOVERY_JS, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/javascript; charset=utf-8',
+          'Cache-Control': 'no-store',
+        },
+      });
+    }
+    c.header('Cache-Control', 'no-store');
+    return c.text('Not Found', 404);
+  }
+
   const indexHtml = path.join(distDir, 'index.html');
   if (fs.existsSync(indexHtml)) {
     c.header('Cache-Control', 'no-cache');
