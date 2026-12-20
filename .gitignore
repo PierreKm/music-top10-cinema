@@ -4,8 +4,8 @@ node_modules/
 # Build output
 dist/
 
-# Local SQLite database & runtime data
-data/
+# Local SQLite database & runtime data (project root only)
+/data/
 *.db
 *.db-shm
 *.db-wal
