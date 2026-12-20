@@ -140,6 +140,7 @@ D:\Vibecoding\music top10\
 - **网络环境下的 Cloudflare Tunnel**：若网络阻断 UDP/QUIC，执行 `cloudflared tunnel` 需显式加 `--protocol http2`。
 - **Browser 自动化沙盒**：如果使用禁用了 `page.evaluate()` 的 WebView 工具验证，依赖 DOM 属性（如 `data-gl-fps`、`data-gl-p95-ms`、`data-gl-trail-active`、`data-gl-inits`、`data-rack-open`、`data-drag-handle`）和 `boundingBox()` 即可完成全部遥测与布局断言。
 - **当前已知的正常无害日志**：快速切歌时浏览器 Network 面板可能出现 `net::ERR_ABORTED`（对 `/api/proxy/audio` 的上一首未完流的主动中断），属正常现象。
+- **GitHub 推送网络要求**：本机无法直连 GitHub（无代理时 HTTPS 超时）；正常推送需要本会话/终端里的本地代理（Verge Mihomo，`http://127.0.0.1:7897`）。如果新开的终端或另一个 agent 的 shell 没有继承 `HTTP_PROXY`/`HTTPS_PROXY`，`git push` 会失败。先执行 `$env:HTTP_PROXY='http://127.0.0.1:7897'; $env:HTTPS_PROXY='http://127.0.0.1:7897'` 再推送；或为该仓库单独配置 `git config http.https://github.com.proxy http://127.0.0.1:7897`（代理端口变化时需同步修改）。
 
 ---
 
@@ -239,4 +240,4 @@ D:\Vibecoding\music top10\
   - 从 `CreatorStudio.tsx` 拆出 `TrackPreviewButton.tsx` 与 `SortableRankRow.tsx`。
   - 从 `StoryScreeningHall.tsx` 拆出 `TrackStageSlideContent.tsx`。
 - **回归测试升级**（`scripts/verify-api.mjs`）：新增 `paletteVersion` 持久化与恶意 URL 清洗、普通 GET `max-age=300` vs `?hydrate=1` `no-store`、`/api/audio/resolve` `status` 字段与样本回归（《Pink + White》《No Broke Boys》《oh yeah?》）、`favicon.svg`、缺失 `.js` 自刷新恢复模块及缺失非 JS 资产 `404` 断言。
-- **发布状态**：Round 28（`1d438a7`）与 Round 29 已在本地提交（`main` ahead 2），待网络恢复后执行 `git push origin main` 触发 Railway 自动部署。
+- **发布状态**：Round 28（`1d438a7`）与 Round 29（`e8f649a`）已推送到 `main`，并由 Railway 自动部署（线上主入口 `index-lFhTcOJ9.js`，健康检查 200）。
