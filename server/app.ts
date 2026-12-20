@@ -4,9 +4,10 @@ import { nanoid } from 'nanoid';
 import type { PaletteColors, SearchTrackResult, Top10Report, TrackItem } from '../src/types/music.js';
 import { getReport, saveReport } from './db.js';
 import { handleAudioProxy, handleImageProxy } from './proxy.js';
+import { resolveTrackPreviews } from './previewResolver.js';
 import { importApplePlaylist } from './providers/applemusic.js';
-import { findBestAudioPreview, searchItunes } from './providers/itunes.js';
-import { importNeteasePlaylist, probeNeteaseAudio, searchNetease } from './providers/netease.js';
+import { searchItunes } from './providers/itunes.js';
+import { importNeteasePlaylist, searchNetease } from './providers/netease.js';
 import { importQQPlaylist } from './providers/qqmusic.js';
 import { extractFirstUrl, isSafePlaylistUrl, normalizeText, resolveFinalUrl } from './providers/urlUtils.js';
 
@@ -188,49 +189,17 @@ apiApp.get('/search', async (c) => {
 });
 
 apiApp.post('/audio/resolve', async (c) => {
-  if (!checkRateLimit(c, 'audio-resolve', 30, 5 * 60_000)) {
+  if (!checkRateLimit(c, 'audio-resolve', 60, 5 * 60_000)) {
     return c.json({ results: [], error: '试听匹配过于频繁，请稍后再试' }, 429);
   }
   try {
     const body = (await c.req.json()) as { tracks?: Array<Partial<TrackItem>> };
     const items = Array.isArray(body.tracks) ? body.tracks.slice(0, 12) : [];
-
-    const results: Array<{
-      id?: string;
-      previewUrl?: string;
-      coverUrl?: string;
-    }> = new Array(items.length);
-
-    // Concurrency-limited worker pool (4 parallel)
-    let cursor = 0;
-    const worker = async () => {
-      while (cursor < items.length) {
-        const idx = cursor++;
-        const tr = items[idx];
-        let previewUrl = tr.previewUrl;
-        let coverUrl = tr.coverUrl;
-
-        if (!previewUrl && tr.title) {
-          // Prefer iTunes 30s AAC preview for clean CORS/Range playback
-          const match = await findBestAudioPreview(tr.title, tr.artist || '');
-          if (match.previewUrl) {
-            previewUrl = match.previewUrl;
-          }
-          if (!coverUrl && match.coverUrl) {
-            coverUrl = match.coverUrl;
-          }
-        }
-
-        // Secondary fallback: probe NetEase outer direct mp3 if it's a NetEase track
-        if (!previewUrl && tr.sourcePlatform === 'netease' && tr.id) {
-          previewUrl = await probeNeteaseAudio(tr.id);
-        }
-
-        results[idx] = { id: tr.id, previewUrl, coverUrl };
-      }
-    };
-
-    await Promise.all([worker(), worker(), worker(), worker()]);
+    const results = await resolveTrackPreviews(items, {
+      concurrency: 4,
+      perTrackTimeoutMs: 4500,
+      totalTimeoutMs: 6000,
+    });
     return c.json({ results });
   } catch (err) {
     console.error('[audio/resolve]', err);
@@ -292,6 +261,11 @@ apiApp.post('/reports', async (c) => {
 });
 
 apiApp.get('/reports/:id', async (c) => {
+  const hydrate = c.req.query('hydrate') === '1';
+  // Hydrated reports must never be shared-cached: they may be filled from external preview
+  // providers and depend on per-IP rate limiting. Normal report reads stay cacheable.
+  if (hydrate) c.header('Cache-Control', 'no-store');
+
   const id = c.req.param('id');
   if (!id || id.length > 64) {
     return c.json({ error: '无效的报告 ID' }, 400);
@@ -300,6 +274,51 @@ apiApp.get('/reports/:id', async (c) => {
   if (!report) {
     return c.json({ error: '未找到该年度放映厅' }, 404);
   }
-  c.header('Cache-Control', 'public, max-age=300');
-  return c.json({ report });
+
+  if (!hydrate) {
+    c.header('Cache-Control', 'public, max-age=300');
+    return c.json({ report });
+  }
+
+  const missing = report.tracks
+    .map((track, index) => ({ track, index }))
+    .filter(({ track }) => !track.previewUrl);
+  if (missing.length === 0) {
+    return c.json({ report });
+  }
+
+  if (!checkRateLimit(c, 'reports-hydrate', 30, 5 * 60_000)) {
+    return c.json({ error: '试听补齐过于频繁，请稍后再试' }, 429);
+  }
+
+  try {
+    const resolved = await resolveTrackPreviews(
+      missing.map(({ track }) => track),
+      {
+        concurrency: 4,
+        perTrackTimeoutMs: 4500,
+        totalTimeoutMs: 5500,
+      },
+    );
+
+    let changed = false;
+    resolved.forEach((result, i) => {
+      const position = missing[i];
+      if (!position) return;
+      const current = report.tracks[position.index];
+      if (!current) return;
+      const previewUrl = current.previewUrl || result.previewUrl;
+      const coverUrl = current.coverUrl || result.coverUrl || '';
+      if (previewUrl === current.previewUrl && coverUrl === current.coverUrl) return;
+      report.tracks[position.index] = { ...current, previewUrl, coverUrl };
+      changed = true;
+    });
+
+    if (changed) await saveReport(report);
+    return c.json({ report });
+  } catch (err) {
+    console.error('[reports GET hydrate]', err);
+    // A missing preview should never make an otherwise valid short link unreadable.
+    return c.json({ report });
+  }
 });

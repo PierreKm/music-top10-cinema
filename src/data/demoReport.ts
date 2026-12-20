@@ -106,7 +106,7 @@ const BASE_DEMO_TRACKS: TrackItem[] = [
   },
 ];
 
-const DEMO_CACHE_KEY = 'music_top10_demo_hydrated_v1';
+const DEMO_CACHE_KEY = 'music_top10_demo_hydrated_v2';
 let inflightDemoPromise: Promise<Top10Report> | null = null;
 
 export function getInitialDemoReport(): Top10Report {
@@ -151,6 +151,7 @@ async function doHydrateDemoReport(): Promise<Top10Report> {
           id: t.id,
           title: t.title,
           artist: t.artist,
+          album: t.album,
           sourcePlatform: t.sourcePlatform,
         })),
       }),

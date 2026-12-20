@@ -86,30 +86,48 @@ export function App() {
       setLoadingReport(true);
       const hashFallback = extractHashPayload(window.location.hash);
 
-      fetch(`/api/reports/${encodeURIComponent(route.id)}`)
-        .then(async (res) => {
-          if (res.ok) {
-            const data = (await res.json()) as { report: Top10Report };
-            if (!cancelled) {
-              setActiveReport(data.report);
-              setLoadingReport(false);
+      const loadReport = async (): Promise<Top10Report> => {
+        try {
+          const res = await fetch(`/api/reports/${encodeURIComponent(route.id)}`);
+          if (!res.ok) {
+            if (hashFallback) return hashFallback;
+            throw new Error('未找到该年度放映厅，可能链接已失效');
+          }
+          const data = (await res.json()) as { report: Top10Report };
+          let report = data.report;
+
+          // Older short links may have no previewUrl at all. Hydrate only when needed;
+          // the endpoint is no-store and separately rate-limited, while the normal read
+          // above remains cacheable.
+          if (report.tracks.some((track) => !track.previewUrl)) {
+            try {
+              const hydrateRes = await fetch(
+                `/api/reports/${encodeURIComponent(route.id)}?hydrate=1`,
+              );
+              if (hydrateRes.ok) {
+                const hydrated = (await hydrateRes.json()) as { report?: Top10Report };
+                if (hydrated.report) report = hydrated.report;
+              }
+            } catch {
+              // Keep the base report if the one-time preview hydration is unavailable.
             }
-            return;
           }
-          if (hashFallback && !cancelled) {
-            setActiveReport(hashFallback);
-            setLoadingReport(false);
-            return;
-          }
-          throw new Error('未找到该年度放映厅，可能链接已失效');
+          return report;
+        } catch (err) {
+          if (hashFallback) return hashFallback;
+          throw err;
+        }
+      };
+
+      void loadReport()
+        .then((report) => {
+          if (cancelled) return;
+          setActiveReport(report);
+          setLoadingReport(false);
         })
         .catch((err) => {
           if (cancelled) return;
-          if (hashFallback) {
-            setActiveReport(hashFallback);
-          } else {
-            setReportError(err instanceof Error ? err.message : '加载失败');
-          }
+          setReportError(err instanceof Error ? err.message : '加载失败');
           setLoadingReport(false);
         });
 

@@ -2,7 +2,7 @@
 
 > 面向后续接手开发 / 维护 / 部署的 AI Agent 或工程师。  
 > 项目路径：`D:\Vibecoding\music top10`  
-> 最后更新：2026-12-20（Round 23 终检完成，已具备公网发布条件）
+> 最后更新：2026-12-20（Round 24：选歌台试听匹配、网易云全量导入与旧短链补齐）
 
 ---
 
@@ -47,6 +47,7 @@ D:\Vibecoding\music top10\
 │   ├── prod.ts                         # 生产静态服务 + Gzip + 安全响应头 + 路径穿越防护
 │   ├── db.ts                           # node:sqlite 持久化（data/reports.db，支持 JSON 降级）
 │   ├── proxy.ts                        # /api/proxy/image 与 /api/proxy/audio 白名单防 SSRF 代理
+│   ├── previewResolver.ts              # 试听匹配编排：4 并发、单首 4.5s、总预算 6s
 │   └── providers/
 │       ├── urlUtils.ts                 # 短链解析 + isSafePlaylistUrl 白名单主机校验
 │       ├── netease.ts / qqmusic.ts / applemusic.ts / itunes.ts
@@ -64,7 +65,7 @@ D:\Vibecoding\music top10\
     │   │   ├── MicroSpectrumVisualizer.tsx # 24 根极细微频谱（单渐变缓存 + 单次 fill 批绘制）
     │   │   └── PosterExportModal.tsx   # 打票机出纸 + 手撕动效 + 音乐小票弹窗（懒加载）
     │   ├── studio/
-    │   │   └── CreatorStudio.tsx       # 选歌工作台（导入/搜索/手动添加 + 60fps 拖拽排序 + 预加载）
+    │   │   └── CreatorStudio.tsx       # 选歌工作台（导入/搜索/手动添加 + 自动/行内试听匹配 + 拖拽排序 + 预加载）
     │   └── ui/
     │       ├── KineticText.tsx         # 首页标题（无状态；波浪动效仅在桌面端 hover 生效）
     │       ├── InteractiveHoverButton.tsx
@@ -88,11 +89,12 @@ D:\Vibecoding\music top10\
 | 方法与路径 | 作用 | 限流 / 安全策略 |
 | --- | --- | --- |
 | `GET /api/health` | 健康检查 | 返回 `{ ok: true, timestamp }` |
-| `POST /api/playlist/import` | 导入网易云/QQ/Apple 公开歌单 | `30 / 5min`；先做 `isSafePlaylistUrl` 白名单校验，再逐跳解析重定向 |
+| `POST /api/playlist/import` | 导入网易云/QQ/Apple 公开歌单 | `30 / 5min`；先做 `isSafePlaylistUrl` 白名单校验，再逐跳解析重定向；网易云最多载入 300 首 |
 | `GET /api/search?q=...` | 聚合 iTunes TW/US + 网易云搜索 | `90 / 1min`；关键词截断 120 字符 |
-| `POST /api/audio/resolve` | 并发匹配缺失的 30s 试听与封面 | `30 / 5min`；最多 12 首 |
+| `POST /api/audio/resolve` | 并发匹配缺失的 30s 试听与封面（每项返回 `status`） | `60 / 5min`；最多 12 首；4 并发，单首 4.5s、总预算 6s，最多 5 次上游调用 |
 | `POST /api/reports` | 保存 10 首歌报告并返回短链 ID | `20 / 10min`；请求体 `≤ 2MB`；清洗URL/色值/`year`，保留 `paletteVersion` |
 | `GET /api/reports/:id` | 读取报告详情 | `Cache-Control: public, max-age=300` |
+| `GET /api/reports/:id?hydrate=1` | 只读路径的按需补齐：为旧报告缺失试听匹配并写回 DB | `Cache-Control: no-store`；独立 `30 / 5min` 限流；4 并发、总预算 5.5s；无缺失时不消耗限流额度 |
 | `GET /api/proxy/image?url=...` | 代理封面防跨域 | 仅白名单域名，逐跳校验重定向，限制 `8MB`，禁 `svg`，带 `nosniff` + CSP |
 | `GET /api/proxy/audio?url=...` | 代理音频（支持 Range） | 仅白名单域名，逐跳校验重定向，校验音频 Content-Type，不经过 Gzip |
 
@@ -112,6 +114,11 @@ D:\Vibecoding\music top10\
    - 总览页手机端操作按钮为单行居中（`音乐小票 / 分享链接 / ↻ / +`）；桌面端 `重看 / 我也要做` 默认图标圆按钮、悬停展开文字。
    - 制作台手机端拖拽使用 `MouseSensor` + 零延迟 `TouchSensor`、`32×40px` 抓手、去掉手机端 `backdrop-blur-xl` 与嵌套滚动裁剪。
    - 单曲页滑屏切歌使用每幕独立的 `localDragX` + `AnimatePresence mode="popLayout"` 并行直切（防止松手回弹）。
+9. **试听匹配新约束**：
+   - 拉丁文歌名必须同时满足标题相似度与歌手匹配（`MIN_ARTIST_SCORE = 0.8`），禁止为了覆盖率把同名翻唱配进来；CJK/韩文保留 Apple TW/JP/KR 相关性回退以兼容简繁与本地化艺人名。
+   - 单首匹配总预算 4.5s、单次上游调用 1.8s、最多 5 次上游调用；禁止缓存超时/错误状态；确实无结果才写 30 分钟内存负缓存。
+   - `?hydrate=1` 必须 `no-store` 且走独立限流；App 仅在报告确实缺 `previewUrl` 时才请求补齐，普通 GET 保持 `max-age=300`。
+   - 选歌台已查无试听的曲目在本次会话内保持禁用淡化态，不再自动重试。
 
 ---
 
@@ -143,3 +150,14 @@ D:\Vibecoding\music top10\
 - 为自定义分享短链补充 **管理/删除机制** 或 **访问量统计**（当前仅按 ID 读写，未做鉴权管理后台）。
 - 若未来迁移到 Vercel 等无持久磁盘平台，可把 `server/db.ts` 替换为 Upstash Redis / Vercel Postgres / Cloudflare D1（目前无 DB 时仍可依赖 URL `#d=...` 快照兜底）。
 - 为常用页面增加自动化 Playwright/Vitest 回归测试脚本（当前验证集中在 `scripts/verify-api.mjs` 与 `scripts/verify-parsers.ts`）。
+
+---
+
+## 9. Round 24：试听匹配与导入增强（2026-12-20）
+
+- **网易云导入**：详情按 100 首分块补全；`/api/v3/song/detail` 漏掉的曲目再用 `/api/song/detail/` 兜底；单次上限从 150 放宽到 **300**，超出时选歌台显示「歌单共 N 首，当前载入 M 首」。
+- **匹配**：按文字决定主区域（TW / JP / KR / US）；未命中先复用初搜里的专辑集合，再走专辑搜索 + lookup，最后尝试 2 个回退区域；拉丁文歌手阈值 `0.8`，拒绝同名异歌手；Live/Remix/Instrumental/伴奏、Feat.、Bonus 版本与专辑标记参与排序；CJK/韩文保留 Apple 相关性回退，不新增简繁字表。
+- **缓存与超时**：进程内正缓存 24h、负缓存 30min（只缓存 `not_found`，不缓存超时/错误）；单首预算 4.5s、单次上游调用 1.8s、最多 5 次上游调用；`/api/audio/resolve` 4 并发、总预算 6s。
+- **接口**：`/api/audio/resolve` 限流 `30 → 60 / 5min`，结果增加 `status`；`GET /api/reports/:id?hydrate=1` 为旧短链补齐缺失试听并写回，`no-store` + 独立 `30 / 5min` 限流。
+- **选歌台**：导入后自动匹配前 8 首缺失试听；其余行提供「匹配试听」音符图标，匹配中显示转圈，无结果后淡化禁用；加入 Top 10 时对仍未匹配的曲目补一次。
+- **验证样本**（2026-12-20）：歌单 `8373015846` 导入 116/116；669 首歌单截断至 300；《No Broke Boys》不再错配；《oh yeah?》《Always》均匹配到原曲；旧报告补齐 10/10；hydrate 与 resolve 限流均实测命中 429；Headless Chrome 验证了自动匹配 loading、手动匹配、加入时匹配、无试听禁用态与手机端无横向溢出。

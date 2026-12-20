@@ -24,6 +24,7 @@ import {
   GripVertical,
   Link2,
   Loader2,
+  Music2,
   Pause,
   Play,
   Plus,
@@ -31,6 +32,7 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  VolumeX,
 } from 'lucide-react';
 import type {
   PlaylistImportResult,
@@ -57,17 +59,137 @@ const PLATFORM_LABEL: Record<string, string> = {
   custom: '自定义',
 };
 
+type PreviewActionState = 'idle' | 'matching' | 'not_found';
+
+type PreviewResolveStatus = 'matched' | 'not_found' | 'error';
+
+interface PreviewResolveResult {
+  id?: string;
+  previewUrl?: string;
+  coverUrl?: string;
+  status?: PreviewResolveStatus;
+}
+
+const AUTO_PREVIEW_BATCH_SIZE = 8;
+
+function previewActionStateFor(
+  track: { id: string; previewUrl?: string },
+  matchingIds: Set<string>,
+  unavailableIds: Set<string>,
+): PreviewActionState {
+  if (track.previewUrl) return 'idle';
+  if (matchingIds.has(track.id)) return 'matching';
+  if (unavailableIds.has(track.id)) return 'not_found';
+  return 'idle';
+}
+
+function mergePreviewResult<T extends { id: string; previewUrl?: string; coverUrl: string }>(
+  track: T,
+  hit: PreviewResolveResult | undefined,
+): T {
+  if (!hit) return track;
+  const previewUrl = track.previewUrl || hit.previewUrl;
+  const coverUrl = track.coverUrl || hit.coverUrl || '';
+  if (previewUrl === track.previewUrl && coverUrl === track.coverUrl) return track;
+  return { ...track, previewUrl, coverUrl } as T;
+}
+
+function TrackPreviewButton({
+  hasPreview,
+  isPlaying,
+  actionState,
+  compact = false,
+  onTogglePlay,
+  onRequestPreview,
+}: {
+  hasPreview: boolean;
+  isPlaying: boolean;
+  actionState: PreviewActionState;
+  compact?: boolean;
+  onTogglePlay: () => void;
+  onRequestPreview: () => void;
+}) {
+  const sizeClass = compact ? 'h-7 w-7' : 'h-8 w-8';
+  const iconClass = compact ? 'h-3 w-3' : 'h-3.5 w-3.5';
+  const base = `flex shrink-0 items-center justify-center rounded-full border transition ${sizeClass}`;
+
+  if (hasPreview) {
+    return (
+      <button
+        type="button"
+        onClick={onTogglePlay}
+        className={`${base} ${
+          isPlaying
+            ? 'border-white bg-white text-black'
+            : 'border-white/15 text-white/65 hover:border-white/40 hover:text-white'
+        }`}
+        aria-label={isPlaying ? '暂停试听' : '试听'}
+      >
+        {isPlaying ? (
+          <Pause className={iconClass} />
+        ) : (
+          <Play className={`${iconClass} translate-x-[0.5px]`} />
+        )}
+      </button>
+    );
+  }
+
+  if (actionState === 'matching') {
+    return (
+      <button
+        type="button"
+        disabled
+        className={`${base} cursor-wait border-white/10 text-white/45`}
+        aria-label="正在匹配试听"
+        title="正在匹配试听"
+      >
+        <Loader2 className={`${iconClass} animate-spin`} />
+      </button>
+    );
+  }
+
+  if (actionState === 'not_found') {
+    return (
+      <button
+        type="button"
+        disabled
+        className={`${base} cursor-not-allowed border-white/8 text-white/25`}
+        aria-label="已查无试听"
+        title="已查无试听"
+      >
+        <VolumeX className={iconClass} />
+      </button>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={onRequestPreview}
+      className={`${base} border-white/15 text-white/70 hover:border-white/40 hover:text-white`}
+      aria-label="匹配试听"
+      title="匹配试听"
+    >
+      <Music2 className={iconClass} />
+    </button>
+  );
+}
+
 function SortableRankRow({
   track,
   index,
   playingId,
+  previewActionState,
   onToggleAudition,
+  onRequestPreview,
   onRemove,
 }: {
   track: TrackItem;
   index: number;
   playingId: string | null;
+  previewActionState: PreviewActionState;
   onToggleAudition: (t: TrackItem) => void;
+  onRequestPreview: (t: TrackItem) => void;
   onRemove: (id: string) => void;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
@@ -139,19 +261,14 @@ function SortableRankRow({
         <p className="truncate text-xs text-white/55">{track.artist}</p>
       </div>
 
-      {track.previewUrl && (
-        <button
-          onClick={() => onToggleAudition(track)}
-          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border transition ${
-            isPlaying
-              ? 'border-white bg-white text-black'
-              : 'border-white/15 text-white/65 hover:border-white/40 hover:text-white'
-          }`}
-          aria-label={isPlaying ? '暂停试听' : '试听'}
-        >
-          {isPlaying ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3 translate-x-[0.5px]" />}
-        </button>
-      )}
+      <TrackPreviewButton
+        hasPreview={Boolean(track.previewUrl)}
+        isPlaying={isPlaying}
+        actionState={previewActionState}
+        compact
+        onTogglePlay={() => onToggleAudition(track)}
+        onRequestPreview={() => onRequestPreview(track)}
+      />
 
       <button
         onClick={() => onRemove(track.id)}
@@ -186,6 +303,9 @@ export function CreatorStudio({ onBackHome, onReportCreated }: CreatorStudioProp
   const [year, setYear] = useState(2026);
   const [selectedTracks, setSelectedTracks] = useState<TrackItem[]>([]);
   const [playingId, setPlayingId] = useState<string | null>(null);
+  const [matchingPreviewIds, setMatchingPreviewIds] = useState<Set<string>>(() => new Set());
+  const [unavailablePreviewIds, setUnavailablePreviewIds] = useState<Set<string>>(() => new Set());
+  const [previewNotice, setPreviewNotice] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [submitStep, setSubmitStep] = useState('');
   const [submitProgress, setSubmitProgress] = useState(0);
@@ -193,6 +313,8 @@ export function CreatorStudio({ onBackHome, onReportCreated }: CreatorStudioProp
 
   const coverInputRef = useRef<HTMLInputElement | null>(null);
   const audioInputRef = useRef<HTMLInputElement | null>(null);
+  const inflightPreviewIdsRef = useRef<Set<string>>(new Set());
+  const previewNoticeTimerRef = useRef<number | null>(null);
 
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 4 } }),
@@ -204,8 +326,126 @@ export function CreatorStudio({ onBackHome, onReportCreated }: CreatorStudioProp
   useEffect(() => {
     return () => {
       audioEngine.stop();
+      if (previewNoticeTimerRef.current !== null) {
+        window.clearTimeout(previewNoticeTimerRef.current);
+      }
     };
   }, []);
+
+  const announcePreviewNotice = (message: string) => {
+    setPreviewNotice(message);
+    if (previewNoticeTimerRef.current !== null) {
+      window.clearTimeout(previewNoticeTimerRef.current);
+      previewNoticeTimerRef.current = null;
+    }
+    if (message) {
+      previewNoticeTimerRef.current = window.setTimeout(() => {
+        setPreviewNotice('');
+        previewNoticeTimerRef.current = null;
+      }, 4500);
+    }
+  };
+
+  const resolvePreviewTracks = async (
+    tracks: Array<SearchTrackResult | TrackItem>,
+  ): Promise<Array<{ id: string; previewUrl: string }>> => {
+    const candidates = tracks.filter(
+      (track) =>
+        !track.previewUrl &&
+        !inflightPreviewIdsRef.current.has(track.id) &&
+        !unavailablePreviewIds.has(track.id),
+    );
+    if (candidates.length === 0) return [];
+
+    for (const track of candidates) inflightPreviewIdsRef.current.add(track.id);
+    setMatchingPreviewIds((prev) => new Set([...prev, ...candidates.map((track) => track.id)]));
+
+    try {
+      const res = await fetch('/api/audio/resolve', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tracks: candidates.map((track) => ({
+            id: track.id,
+            title: track.title,
+            artist: track.artist,
+            album: track.album,
+            sourcePlatform: track.sourcePlatform,
+            coverUrl: track.coverUrl,
+          })),
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        results?: PreviewResolveResult[];
+        error?: string;
+      };
+      if (!res.ok) {
+        announcePreviewNotice(
+          res.status === 429
+            ? data.error || '试听匹配过于频繁，请稍后再试'
+            : data.error || '试听匹配暂时失败，请稍后重试',
+        );
+        return [];
+      }
+
+      const results = Array.isArray(data.results) ? data.results : [];
+      const byId = new Map<string, PreviewResolveResult>();
+      results.forEach((result, index) => {
+        const id = result.id || candidates[index]?.id;
+        if (id) byId.set(id, result);
+      });
+
+      const notFoundIds: string[] = [];
+      let itemErrors = 0;
+      candidates.forEach((track, index) => {
+        const result = results[index] || byId.get(track.id);
+        if (!result) {
+          itemErrors += 1;
+          return;
+        }
+        if (result.previewUrl) return;
+        if (result.status === 'error') itemErrors += 1;
+        else notFoundIds.push(track.id);
+      });
+
+      if (notFoundIds.length > 0) {
+        setUnavailablePreviewIds((prev) => {
+          const next = new Set(prev);
+          for (const id of notFoundIds) next.add(id);
+          return next;
+        });
+      }
+      if (itemErrors > 0) {
+        announcePreviewNotice('部分歌曲试听匹配失败，可稍后再试');
+      }
+
+      setImportedPlaylist((prev) =>
+        prev
+          ? {
+              ...prev,
+              tracks: prev.tracks.map((track) => mergePreviewResult(track, byId.get(track.id))),
+            }
+          : prev,
+      );
+      setSearchResults((prev) => prev.map((track) => mergePreviewResult(track, byId.get(track.id))));
+      setSelectedTracks((prev) => prev.map((track) => mergePreviewResult(track, byId.get(track.id))));
+
+      return candidates.flatMap((track, index) => {
+        const result = results[index] || byId.get(track.id);
+        return result?.previewUrl ? [{ id: track.id, previewUrl: result.previewUrl }] : [];
+      });
+    } catch {
+      announcePreviewNotice('试听匹配暂时失败，请稍后重试');
+      return [];
+    } finally {
+      for (const track of candidates) inflightPreviewIdsRef.current.delete(track.id);
+      setMatchingPreviewIds((prev) => {
+        const next = new Set(prev);
+        for (const track of candidates) next.delete(track.id);
+        return next;
+      });
+    }
+  };
 
   // Debounced live single-track search
   useEffect(() => {
@@ -248,6 +488,13 @@ export function CreatorStudio({ onBackHome, onReportCreated }: CreatorStudioProp
       }
       setImportedPlaylist(data);
       setImportFilter('');
+
+      const autoPreviewCandidates = (data.tracks || [])
+        .filter((track) => !track.previewUrl)
+        .slice(0, AUTO_PREVIEW_BATCH_SIZE);
+      if (autoPreviewCandidates.length > 0) {
+        void resolvePreviewTracks(autoPreviewCandidates);
+      }
     } catch (err) {
       setImportError(err instanceof Error ? err.message : '导入失败，请确认链接有效且歌单已公开');
       setImportedPlaylist(null);
@@ -275,7 +522,14 @@ export function CreatorStudio({ onBackHome, onReportCreated }: CreatorStudioProp
       previewUrl: item.previewUrl,
       sourcePlatform: item.sourcePlatform,
     };
+    const sourceUnavailable = !item.previewUrl && unavailablePreviewIds.has(item.id);
     setSelectedTracks((prev) => [...prev, newItem]);
+
+    if (sourceUnavailable) {
+      setUnavailablePreviewIds((prev) => new Set(prev).add(newItem.id));
+    } else if (!newItem.previewUrl) {
+      void resolvePreviewTracks([newItem]);
+    }
   };
 
   const handleAddCustom = () => {
@@ -356,6 +610,20 @@ export function CreatorStudio({ onBackHome, onReportCreated }: CreatorStudioProp
     void audioEngine.playTrack(item.previewUrl, {
       onEnded: () => setPlayingId(null),
       onError: () => setPlayingId(null),
+    });
+  };
+
+  const handleRequestPreview = async (item: SearchTrackResult | TrackItem) => {
+    if (!item.previewUrl) audioEngine.unlock();
+    const matched = await resolvePreviewTracks([item]);
+    const hit = matched.find((result) => result.id === item.id);
+    if (!hit) return;
+
+    setPlayingId(hit.id);
+    void audioEngine.playTrack(hit.previewUrl, {
+      onEnded: () => setPlayingId((current) => (current === hit.id ? null : current)),
+      onError: () => setPlayingId((current) => (current === hit.id ? null : current)),
+      onBlocked: () => setPlayingId((current) => (current === hit.id ? null : current)),
     });
   };
 
@@ -512,6 +780,11 @@ export function CreatorStudio({ onBackHome, onReportCreated }: CreatorStudioProp
     const alreadyAdded = selectedKeySet.has(key);
     const full = selectedTracks.length >= 10;
     const isPlaying = playingId === item.id;
+    const previewActionState = previewActionStateFor(
+      item,
+      matchingPreviewIds,
+      unavailablePreviewIds,
+    );
 
     return (
       <div
@@ -545,19 +818,15 @@ export function CreatorStudio({ onBackHome, onReportCreated }: CreatorStudioProp
           </p>
         </div>
 
-        {item.previewUrl && (
-          <button
-            onClick={() => handleToggleAudition(item)}
-            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition ${
-              isPlaying
-                ? 'border-white bg-white text-black'
-                : 'border-white/15 text-white/70 hover:border-white/40 hover:text-white'
-            }`}
-            aria-label={isPlaying ? '暂停' : '试听'}
-          >
-            {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5 translate-x-[0.5px]" />}
-          </button>
-        )}
+        <TrackPreviewButton
+          hasPreview={Boolean(item.previewUrl)}
+          isPlaying={isPlaying}
+          actionState={previewActionState}
+          onTogglePlay={() => handleToggleAudition(item)}
+          onRequestPreview={() => {
+            void handleRequestPreview(item);
+          }}
+        />
 
         <button
           onClick={() => addTrack(item)}
@@ -648,6 +917,15 @@ export function CreatorStudio({ onBackHome, onReportCreated }: CreatorStudioProp
             })}
           </div>
 
+          {previewNotice && (
+            <p
+              role="status"
+              className="rounded-xl border border-amber-300/20 bg-amber-400/10 px-3.5 py-2 text-xs text-amber-100/90"
+            >
+              {previewNotice}
+            </p>
+          )}
+
           {/* TAB 1: Playlist Link Import */}
           {sourceTab === 'import' && (
             <div className="flex flex-col gap-4 rounded-2xl border border-white/10 bg-white/[0.025] p-4 sm:p-5">
@@ -700,6 +978,11 @@ export function CreatorStudio({ onBackHome, onReportCreated }: CreatorStudioProp
                         <p className="text-[11px] text-white/50">
                           {PLATFORM_LABEL[importedPlaylist.platform]} · 共解析 {importedPlaylist.tracks.length} 首候选曲目
                         </p>
+                        {importedPlaylist.trackCount > importedPlaylist.tracks.length && (
+                          <p className="mt-1 text-[11px] text-amber-200/75">
+                            歌单共 {importedPlaylist.trackCount} 首，当前载入 {importedPlaylist.tracks.length} 首
+                          </p>
+                        )}
                       </div>
                     </div>
                     <input
@@ -911,7 +1194,15 @@ export function CreatorStudio({ onBackHome, onReportCreated }: CreatorStudioProp
                         track={track}
                         index={idx}
                         playingId={playingId}
+                        previewActionState={previewActionStateFor(
+                          track,
+                          matchingPreviewIds,
+                          unavailablePreviewIds,
+                        )}
                         onToggleAudition={handleToggleAudition}
+                        onRequestPreview={(item) => {
+                          void handleRequestPreview(item);
+                        }}
                         onRemove={handleRemove}
                       />
                     ))}
