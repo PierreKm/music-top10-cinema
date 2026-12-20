@@ -2,7 +2,7 @@
 
 > 面向后续接手开发 / 维护 / 部署的 AI Agent 或工程师。  
 > 项目路径：`D:\Vibecoding\music top10 - ds`  
-> 最后更新：2026-12-20（Round 28：非阻塞试听补齐、字体加载超时、静态资源内存缓存与 hydrate 并发去重）
+> 最后更新：2026-12-20（Round 29：拆分工作室/放映厅子组件并扩展 verify-api.mjs 回归断言）
 
 ---
 
@@ -60,12 +60,15 @@ D:\Vibecoding\music top10\
     │   ├── cinema/
     │   │   ├── FluidSoundCanvas.tsx    # WebGL 丝绸流体 & 模糊肌理核心渲染器
     │   │   ├── StoryScreeningHall.tsx  # 放映厅主容器（序章/单曲 1..10/总览 11、滑屏切歌、控栏）
+    │   │   ├── TrackStageSlideContent.tsx # 单曲幕内容组件（独立 localDragX 防止松手回弹）
     │   │   ├── DraggableAlbumCover.tsx # 单曲页纯方形封面（GPU 位移高光 + 3D 倾斜）
     │   │   ├── FinaleCdCollection.tsx  # 总览 10-CD 书脊排 ↔ 2×5 陈列柜 + 局部截图按钮
     │   │   ├── MicroSpectrumVisualizer.tsx # 24 根极细微频谱（单渐变缓存 + 单次 fill 批绘制）
     │   │   └── PosterExportModal.tsx   # 打票机出纸 + 手撕动效 + 音乐小票弹窗（懒加载）
     │   ├── studio/
-    │   │   └── CreatorStudio.tsx       # 选歌工作台（导入/搜索/手动添加 + 自动/行内试听匹配 + 拖拽排序 + 预加载）
+    │   │   ├── CreatorStudio.tsx       # 选歌工作台（导入/搜索/手动添加 + 自动/行内试听匹配 + 拖拽排序 + 预加载）
+    │   │   ├── SortableRankRow.tsx     # Top 10 拖拽排序行组件（零延迟触摸抓手）
+    │   │   └── TrackPreviewButton.tsx  # 试听播放/匹配中/无试听三态圆形按钮
     │   └── ui/
     │       ├── AppErrorBoundary.tsx    # 全局错误边界：chunk 失败自动重载一次，失败时显示恢复面板
     │       ├── KineticText.tsx         # 首页标题（无状态；波浪动效仅在桌面端 hover 生效）
@@ -155,7 +158,6 @@ D:\Vibecoding\music top10\
 
 - 为中国大陆用户增加 **中文字体（Noto Sans/Serif SC）国内镜像或按需子集自托管**，进一步消除弱网下的首次加载延迟。
 - 为自定义分享短链补充 **管理/删除机制** 或 **访问量统计**（当前仅按 ID 读写，未做鉴权管理后台）。
-- 拆分 `CreatorStudio.tsx` 与 `StoryScreeningHall.tsx` 中较大的内部子组件，并将 Round 24–28 回归断言整合进 `scripts/verify-api.mjs`。
 - 若未来迁移到 Vercel 等无持久磁盘平台，可把 `server/db.ts` 替换为 Upstash Redis / Vercel Postgres / Cloudflare D1（目前无 DB 时仍可依赖 URL `#d=...` 快照兜底）。
 
 ---
@@ -228,3 +230,13 @@ D:\Vibecoding\music top10\
 - **静态资源内存缓存与 `.woff` MIME**（`server/prod.ts`）：补充 `.woff: font/woff` MIME；对 `dist/` 静态文件与 `index.html` 增加进程内存缓存（上限 256 条），消除每次请求的同步磁盘 I/O，保留 `insideDist` 校验与缺失 `.js` 的一次性自刷新模块。
 - **`?hydrate=1` 同 ID 并发去重**（`server/app.ts`）：增加 `inflightHydrations` Map，同一条分享链接被多人同时打开时共享同一份在途补齐 Promise，避免重复消耗限流、重复打 Apple 接口及重复写库。
 - **文档同步**：更新第 7 / 8 节基线至最新已部署状态，补齐本节记录。
+
+---
+
+## 14. Round 29：子组件拆分与自动化回归脚本升级（2026-12-20）
+
+- **零行为变更组件拆分**：
+  - 从 `CreatorStudio.tsx` 拆出 `TrackPreviewButton.tsx` 与 `SortableRankRow.tsx`。
+  - 从 `StoryScreeningHall.tsx` 拆出 `TrackStageSlideContent.tsx`。
+- **回归测试升级**（`scripts/verify-api.mjs`）：新增 `paletteVersion` 持久化与恶意 URL 清洗、普通 GET `max-age=300` vs `?hydrate=1` `no-store`、`/api/audio/resolve` `status` 字段与样本回归（《Pink + White》《No Broke Boys》《oh yeah?》）、`favicon.svg`、缺失 `.js` 自刷新恢复模块及缺失非 JS 资产 `404` 断言。
+- **发布状态**：Round 28（`1d438a7`）与 Round 29 已在本地提交（`main` ahead 2），待网络恢复后执行 `git push origin main` 触发 Railway 自动部署。
