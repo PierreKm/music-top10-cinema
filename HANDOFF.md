@@ -1,8 +1,8 @@
 # 项目交接文档（HANDOFF.md）
 
 > 面向后续接手开发 / 维护 / 部署的 AI Agent 或工程师。  
-> 项目路径：`D:\Vibecoding\music top10`  
-> 最后更新：2026-12-20（Round 27：修复音乐小票二维码空白）
+> 项目路径：`D:\Vibecoding\music top10 - ds`  
+> 最后更新：2026-12-20（Round 28：非阻塞试听补齐、字体加载超时、静态资源内存缓存与 hydrate 并发去重）
 
 ---
 
@@ -140,24 +140,23 @@ D:\Vibecoding\music top10\
 
 ---
 
-## 7. 当前构建与验证基线（Round 23）
+## 7. 当前构建与验证基线（Round 28）
 
-- **构建**：`npm run build` → `0` 错误、`0` 体积警告（`3.77s`）
-  - 主入口 `dist/assets/index-*.js`：`119.87 kB`（Gzip `38.75 kB`）
-  - 按需懒加载：`CreatorStudio-*.js`（`24.73 kB`）、`PosterExportModal-*.js`（`41.58 kB`）
-  - 拆分 Vendor：`vendor-react` / `vendor-motion` / `vendor-dnd`
+- **构建**：`npm run build` → `0` 错误、`0` 体积警告
+  - 6 套拉丁字体（`Cormorant Garamond`、`Inter`、`JetBrains Mono`、`Space Grotesk`、`Courier Prime`、`Caveat`）已通过 `@fontsource` 本地自托管打包（`.woff2` / `.woff`）；Google Fonts 仅保留 `Noto Sans SC` / `Noto Serif SC`。
+  - 主入口 `dist/assets/index-*.js` 按需拆分 `CreatorStudio` 与 `PosterExportModal` 懒加载以及 `vendor-react` / `vendor-motion` / `vendor-dnd`。
 - **性能基线**：240Hz 显示器实测桌面首页与单曲页扫频 **`240.0–240.1 FPS / p95 4.3ms`**（`fluid ↔ apple-blur` 双向切换零黑帧零重建）。
 - **安全校验**：SSRF 阻断 `400`、非法代理 IP 阻断 `403`、Gzip + `nosniff` + `Referrer-Policy` + `X-Frame-Options` 全通过、`paletteVersion: 3` 正常持久化。
-- **部署文件状态**：`.gitignore`、`.dockerignore`、`Dockerfile`、`DEPLOY.md`、`HANDOFF.md` 均已就位，**尚未执行 `git init` / 推送 GitHub**（等待用户按 `DEPLOY.md` 第 1 步操作）。
+- **部署状态**：已推送 GitHub 并部署至 **Railway（新加坡节点，`asia-southeast1-eqsg3a`，`PORT=8080`，Volume `/app/data`）**，线上地址 `https://music-top10-cinema-production.up.railway.app/`。
 
 ---
 
 ## 8. 后续可继续迭代的方向（可选）
 
-- 为中国大陆用户增加 **字体自托管或国内 CDN 镜像**，消除 Google Fonts 在部分弱网下的首次加载延迟。
+- 为中国大陆用户增加 **中文字体（Noto Sans/Serif SC）国内镜像或按需子集自托管**，进一步消除弱网下的首次加载延迟。
 - 为自定义分享短链补充 **管理/删除机制** 或 **访问量统计**（当前仅按 ID 读写，未做鉴权管理后台）。
+- 拆分 `CreatorStudio.tsx` 与 `StoryScreeningHall.tsx` 中较大的内部子组件，并将 Round 24–28 回归断言整合进 `scripts/verify-api.mjs`。
 - 若未来迁移到 Vercel 等无持久磁盘平台，可把 `server/db.ts` 替换为 Upstash Redis / Vercel Postgres / Cloudflare D1（目前无 DB 时仍可依赖 URL `#d=...` 快照兜底）。
-- 为常用页面增加自动化 Playwright/Vitest 回归测试脚本（当前验证集中在 `scripts/verify-api.mjs` 与 `scripts/verify-parsers.ts`）。
 
 ---
 
@@ -219,3 +218,13 @@ D:\Vibecoding\music top10\
   - 对（原逻辑会让二维码编码 2KBZQcfs 报告完整快照的）测试报告保存小票，二维码现指向短链 `http://127.0.0.1:3223/s/2KBZQcfs`；用 `jsQR` 从最终 1080×1880 PNG 中成功解码，模块清晰可扫。
   - 预览与「保存小票」PNG 都包含二维码；Chrome 与 WebKit（iPhone 视口，关闭 WebGL 隔离运行）均验证到可解码二维码。
   - 对包含 `#d=` 的分享链接，二维码仍走短链，复制链接保留 hash fallback。
+
+---
+
+## 13. Round 28：首屏非阻塞补齐、字体超时兜底与服务端并发优化（2026-12-20）
+
+- **非阻塞短链试听补齐**（`src/App.tsx`）：拿到基础报告后立即渲染序章页（不再阻塞等待 `?hydrate=1` 最多 `5.5s`）；缺失试听的报告与 `#d=` 快照均在后台异步补齐并静默合并到 `activeReport`。
+- **大陆弱网出图防卡死**（`src/utils/receiptPosterRenderer.ts` · `src/utils/cdShelfCaptureRenderer.ts`）：为 `document.fonts.load` / `document.fonts.ready` 增加 `1500ms` 超时上限，避免 Google Fonts（`Noto Serif SC`）连不上时小票或局部截图无限转圈。
+- **静态资源内存缓存与 `.woff` MIME**（`server/prod.ts`）：补充 `.woff: font/woff` MIME；对 `dist/` 静态文件与 `index.html` 增加进程内存缓存（上限 256 条），消除每次请求的同步磁盘 I/O，保留 `insideDist` 校验与缺失 `.js` 的一次性自刷新模块。
+- **`?hydrate=1` 同 ID 并发去重**（`server/app.ts`）：增加 `inflightHydrations` Map，同一条分享链接被多人同时打开时共享同一份在途补齐 Promise，避免重复消耗限流、重复打 Apple 接口及重复写库。
+- **文档同步**：更新第 7 / 8 节基线至最新已部署状态，补齐本节记录。

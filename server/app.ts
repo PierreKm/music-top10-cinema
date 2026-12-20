@@ -260,6 +260,10 @@ apiApp.post('/reports', async (c) => {
   }
 });
 
+// Deduplicate concurrent `?hydrate=1` requests for the same report ID so viral
+// link opens don't trigger redundant upstream Apple calls or duplicate DB writes.
+const inflightHydrations = new Map<string, Promise<Top10Report>>();
+
 apiApp.get('/reports/:id', async (c) => {
   const hydrate = c.req.query('hydrate') === '1';
   // Hydrated reports must never be shared-cached: they may be filled from external preview
@@ -287,11 +291,21 @@ apiApp.get('/reports/:id', async (c) => {
     return c.json({ report });
   }
 
+  const existingHydration = inflightHydrations.get(id);
+  if (existingHydration) {
+    try {
+      const hydrated = await existingHydration;
+      return c.json({ report: hydrated });
+    } catch {
+      return c.json({ report });
+    }
+  }
+
   if (!checkRateLimit(c, 'reports-hydrate', 30, 5 * 60_000)) {
     return c.json({ error: '试听补齐过于频繁，请稍后再试' }, 429);
   }
 
-  try {
+  const hydratePromise = (async (): Promise<Top10Report> => {
     const resolved = await resolveTrackPreviews(
       missing.map(({ track }) => track),
       {
@@ -315,7 +329,16 @@ apiApp.get('/reports/:id', async (c) => {
     });
 
     if (changed) await saveReport(report);
-    return c.json({ report });
+    return report;
+  })().finally(() => {
+    inflightHydrations.delete(id);
+  });
+
+  inflightHydrations.set(id, hydratePromise);
+
+  try {
+    const hydrated = await hydratePromise;
+    return c.json({ report: hydrated });
   } catch (err) {
     console.error('[reports GET hydrate]', err);
     // A missing preview should never make an otherwise valid short link unreadable.

@@ -417,10 +417,20 @@ export async function renderCdShelfCapture(
 ): Promise<{ dataUrl: string; blob: Blob | null }> {
   const { year, curatorName, tracks, isExpanded, selectedRank, sourceCanvas } = options;
 
-  try {
-    await document.fonts?.ready;
-  } catch {
-    // ignore
+  if (typeof document !== 'undefined' && document.fonts?.ready) {
+    let fontTimer: number | null = null;
+    try {
+      await Promise.race([
+        document.fonts.ready,
+        new Promise<void>((resolve) => {
+          fontTimer = window.setTimeout(resolve, 1500);
+        }),
+      ]);
+    } catch {
+      // ignore
+    } finally {
+      if (fontTimer !== null) window.clearTimeout(fontTimer);
+    }
   }
 
   const ordered = [...tracks].sort((a, b) => a.rank - b.rank).slice(0, 10);

@@ -61,8 +61,28 @@ const MIME: Record<string, string> = {
   '.webp': 'image/webp',
   '.ico': 'image/x-icon',
   '.json': 'application/json; charset=utf-8',
+  '.woff': 'font/woff',
   '.woff2': 'font/woff2',
 };
+
+interface CachedStaticFile {
+  content: Buffer;
+  contentType: string;
+  cacheControl: string;
+}
+
+// dist/ is small (~1.5 MB), so cache served static files and index.html in memory
+// to avoid synchronous disk I/O on every request.
+const staticFileCache = new Map<string, CachedStaticFile>();
+let cachedIndexHtml: string | null = null;
+
+function getIndexHtml(): string | null {
+  if (cachedIndexHtml !== null) return cachedIndexHtml;
+  const indexHtml = path.join(distDir, 'index.html');
+  if (!fs.existsSync(indexHtml)) return null;
+  cachedIndexHtml = fs.readFileSync(indexHtml, 'utf-8');
+  return cachedIndexHtml;
+}
 
 app.get('*', (c) => {
   const reqPath = new URL(c.req.url).pathname;
@@ -80,28 +100,42 @@ app.get('*', (c) => {
   const insideDist = candidate.startsWith(distDir + path.sep);
   const baseName = path.basename(candidate);
 
-  if (
-    relPath.length > 0 &&
-    insideDist &&
-    !baseName.startsWith('.') &&
-    fs.existsSync(candidate) &&
-    fs.statSync(candidate).isFile()
-  ) {
-    const ext = path.extname(candidate).toLowerCase();
-    const content = fs.readFileSync(candidate);
-    const isHashedAsset = relPath.startsWith('assets/') || relPath.startsWith('assets\\');
-    return new Response(content, {
-      status: 200,
-      headers: {
-        'Content-Type': MIME[ext] || 'application/octet-stream',
-        'Cache-Control':
+  if (relPath.length > 0 && insideDist && !baseName.startsWith('.')) {
+    const cached = staticFileCache.get(candidate);
+    if (cached) {
+      return new Response(new Uint8Array(cached.content), {
+        status: 200,
+        headers: {
+          'Content-Type': cached.contentType,
+          'Cache-Control': cached.cacheControl,
+        },
+      });
+    }
+    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+      const ext = path.extname(candidate).toLowerCase();
+      const content = fs.readFileSync(candidate);
+      const isHashedAsset = relPath.startsWith('assets/') || relPath.startsWith('assets\\');
+      const entry: CachedStaticFile = {
+        content,
+        contentType: MIME[ext] || 'application/octet-stream',
+        cacheControl:
           ext === '.html'
             ? 'no-cache'
             : isHashedAsset
               ? 'public, max-age=31536000, immutable'
               : 'public, max-age=86400',
-      },
-    });
+      };
+      if (staticFileCache.size < 256) {
+        staticFileCache.set(candidate, entry);
+      }
+      return new Response(new Uint8Array(entry.content), {
+        status: 200,
+        headers: {
+          'Content-Type': entry.contentType,
+          'Cache-Control': entry.cacheControl,
+        },
+      });
+    }
   }
   const isAssetRequest = relPath.startsWith('assets/') || relPath.startsWith('assets\\');
   if (isAssetRequest) {
@@ -119,10 +153,10 @@ app.get('*', (c) => {
     return c.text('Not Found', 404);
   }
 
-  const indexHtml = path.join(distDir, 'index.html');
-  if (fs.existsSync(indexHtml)) {
+  const indexHtml = getIndexHtml();
+  if (indexHtml !== null) {
     c.header('Cache-Control', 'no-cache');
-    return c.html(fs.readFileSync(indexHtml, 'utf-8'));
+    return c.html(indexHtml);
   }
   return c.text('Build output dist/index.html not found. Run npm run build first.', 500);
 });

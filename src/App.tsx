@@ -86,44 +86,104 @@ export function App() {
       setLoadingReport(true);
       const hashFallback = extractHashPayload(window.location.hash);
 
-      const loadReport = async (): Promise<Top10Report> => {
+      const hydrateHashFallback = async (base: Top10Report) => {
+        const missing = base.tracks.filter((track) => !track.previewUrl);
+        if (missing.length === 0) return;
+        try {
+          const resolveRes = await fetch('/api/audio/resolve', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              tracks: missing.map((track) => ({
+                id: track.id,
+                title: track.title,
+                artist: track.artist,
+                album: track.album,
+                coverUrl: track.coverUrl,
+                sourcePlatform: track.sourcePlatform,
+              })),
+            }),
+          });
+          if (!resolveRes.ok || cancelled) return;
+          const data = (await resolveRes.json()) as {
+            results?: Array<{ id?: string; previewUrl?: string; coverUrl?: string }>;
+          };
+          const byId = new Map((data.results || []).map((r) => [r.id, r]));
+          setActiveReport((prev) => {
+            if (!prev || prev.id !== base.id) return prev;
+            let changed = false;
+            const tracks = prev.tracks.map((track) => {
+              if (track.previewUrl) return track;
+              const hit = byId.get(track.id);
+              const previewUrl = track.previewUrl || hit?.previewUrl;
+              const coverUrl = track.coverUrl || hit?.coverUrl || '';
+              if (previewUrl === track.previewUrl && coverUrl === track.coverUrl) return track;
+              changed = true;
+              return { ...track, previewUrl, coverUrl };
+            });
+            return changed ? { ...prev, tracks } : prev;
+          });
+        } catch {
+          // Keep the hash fallback report playable as-is if audio resolve fails.
+        }
+      };
+
+      const hydrateStoredReport = async (base: Top10Report) => {
+        if (!base.tracks.some((track) => !track.previewUrl)) return;
+        try {
+          const hydrateRes = await fetch(
+            `/api/reports/${encodeURIComponent(route.id)}?hydrate=1`,
+          );
+          if (!hydrateRes.ok || cancelled) return;
+          const hydrated = (await hydrateRes.json()) as { report?: Top10Report };
+          if (!hydrated.report || cancelled) return;
+          const hydratedReport = hydrated.report;
+          setActiveReport((prev) => {
+            if (!prev || prev.id !== base.id) return prev;
+            const byRank = new Map(hydratedReport.tracks.map((t) => [t.rank, t]));
+            let changed = false;
+            const tracks = prev.tracks.map((track) => {
+              const hit = byRank.get(track.rank);
+              if (!hit) return track;
+              const previewUrl = track.previewUrl || hit.previewUrl;
+              const coverUrl = track.coverUrl || hit.coverUrl || '';
+              if (previewUrl === track.previewUrl && coverUrl === track.coverUrl) return track;
+              changed = true;
+              return { ...track, previewUrl, coverUrl };
+            });
+            return changed ? { ...prev, tracks } : prev;
+          });
+        } catch {
+          // Keep the base report if the one-time background preview hydration is unavailable.
+        }
+      };
+
+      const loadReport = async (): Promise<{ report: Top10Report; fromHash: boolean }> => {
         try {
           const res = await fetch(`/api/reports/${encodeURIComponent(route.id)}`);
           if (!res.ok) {
-            if (hashFallback) return hashFallback;
+            if (hashFallback) return { report: hashFallback, fromHash: true };
             throw new Error('未找到该年度放映厅，可能链接已失效');
           }
           const data = (await res.json()) as { report: Top10Report };
-          let report = data.report;
-
-          // Older short links may have no previewUrl at all. Hydrate only when needed;
-          // the endpoint is no-store and separately rate-limited, while the normal read
-          // above remains cacheable.
-          if (report.tracks.some((track) => !track.previewUrl)) {
-            try {
-              const hydrateRes = await fetch(
-                `/api/reports/${encodeURIComponent(route.id)}?hydrate=1`,
-              );
-              if (hydrateRes.ok) {
-                const hydrated = (await hydrateRes.json()) as { report?: Top10Report };
-                if (hydrated.report) report = hydrated.report;
-              }
-            } catch {
-              // Keep the base report if the one-time preview hydration is unavailable.
-            }
-          }
-          return report;
+          return { report: data.report, fromHash: false };
         } catch (err) {
-          if (hashFallback) return hashFallback;
+          if (hashFallback) return { report: hashFallback, fromHash: true };
           throw err;
         }
       };
 
       void loadReport()
-        .then((report) => {
+        .then(({ report, fromHash }) => {
           if (cancelled) return;
+          // Render immediately so short links open in <200ms while missing previews hydrate asynchronously.
           setActiveReport(report);
           setLoadingReport(false);
+          if (fromHash) {
+            void hydrateHashFallback(report);
+          } else {
+            void hydrateStoredReport(report);
+          }
         })
         .catch((err) => {
           if (cancelled) return;

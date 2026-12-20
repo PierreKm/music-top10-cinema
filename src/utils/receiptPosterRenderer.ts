@@ -331,17 +331,25 @@ export async function renderReceiptPoster(
   shareUrl: string,
 ): Promise<{ dataUrl: string; blob: Blob; paperPreviewUrl: string }> {
   if (typeof document !== 'undefined' && document.fonts) {
+    let fontTimer: number | null = null;
     try {
-      await Promise.allSettled([
-        document.fonts.load('400 24px "Courier Prime"'),
-        document.fonts.load('700 48px "Courier Prime"'),
-        document.fonts.load('700 58px "Caveat"'),
-        document.fonts.load('400 22px "Noto Serif SC"'),
-        document.fonts.load('700 26px "Noto Serif SC"'),
-        document.fonts.ready,
+      await Promise.race([
+        Promise.allSettled([
+          document.fonts.load('400 24px "Courier Prime"'),
+          document.fonts.load('700 48px "Courier Prime"'),
+          document.fonts.load('700 58px "Caveat"'),
+          document.fonts.load('400 22px "Noto Serif SC"'),
+          document.fonts.load('700 26px "Noto Serif SC"'),
+          document.fonts.ready,
+        ]),
+        new Promise<void>((resolve) => {
+          fontTimer = window.setTimeout(resolve, 1500);
+        }),
       ]);
     } catch {
       // Proceed with fallback metrics if font loader fails
+    } finally {
+      if (fontTimer !== null) window.clearTimeout(fontTimer);
     }
   }
 
