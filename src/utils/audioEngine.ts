@@ -14,6 +14,8 @@ interface PlayCallbacks {
   onTimeUpdate?: (currentTime: number, duration: number) => void;
   onPlayStateChange?: (playing: boolean) => void;
   onError?: () => void;
+  /** Browser autoplay policy blocked playback (user gesture required) - NOT a broken track */
+  onBlocked?: () => void;
 }
 
 /**
@@ -258,11 +260,18 @@ class AudioEngine {
       this.startTailMonitor();
       callbacks.onPlayStateChange?.(true);
       return true;
-    } catch {
-      this.hasRealSource = false;
+    } catch (err) {
+      if (token !== this.playToken) return false;
+      const errName = (err as { name?: string } | null)?.name;
+      if (errName === 'AbortError') return false;
       this.isPlaying = false;
       this.stopTailMonitor();
       callbacks.onPlayStateChange?.(false);
+      if (errName === 'NotAllowedError') {
+        callbacks.onBlocked?.();
+        return false;
+      }
+      this.hasRealSource = false;
       callbacks.onError?.();
       return false;
     }

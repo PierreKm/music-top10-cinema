@@ -19,7 +19,7 @@ export function KineticText({
   return (
     <Tag
       {...rest}
-      className={`kinetic-text flex flex-wrap ${className}`}
+      className={`kinetic-text inline-flex flex-nowrap items-baseline whitespace-nowrap ${className}`}
       style={style}
     >
       {chars.map((letter, i) => {

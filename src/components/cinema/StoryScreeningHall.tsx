@@ -73,6 +73,7 @@ interface TrackStageSlideContentProps {
   isNo1: boolean;
   scene: number;
   hasDraggedCover: boolean;
+  autoSkipping?: boolean;
   smoothTiltX: MotionValue<number>;
   smoothTiltY: MotionValue<number>;
   activeSlideDragXRef: MutableRefObject<MotionValue<number> | null>;
@@ -88,6 +89,7 @@ function TrackStageSlideContent({
   isNo1,
   scene,
   hasDraggedCover,
+  autoSkipping = false,
   smoothTiltX,
   smoothTiltY,
   activeSlideDragXRef,
@@ -149,9 +151,12 @@ function TrackStageSlideContent({
           <MicroSpectrumVisualizer accentColor={palette[3]} />
         </div>
 
-        {!track.previewUrl && (
-          <span className="mt-3 rounded-full border border-white/15 bg-black/25 px-3 py-1 text-[11px] tracking-wider text-white/65 sm:mt-4">
-            暂无试听
+        {(!track.previewUrl || autoSkipping) && (
+          <span
+            data-auto-skip-badge="true"
+            className="mt-3 rounded-full border border-white/15 bg-black/25 px-3 py-1 text-[11px] tracking-wider text-white/65 sm:mt-4"
+          >
+            暂无试听 · 自动切歌
           </span>
         )}
 
@@ -192,7 +197,10 @@ export function StoryScreeningHall({
   const [report, setReport] = useState<Top10Report>(initialReport);
   const [scene, setScene] = useState(0);
   const [navDir, setNavDir] = useState<1 | -1>(1);
+  const navDirRef = useRef<1 | -1>(1);
+  navDirRef.current = navDir;
   const [isPlaying, setIsPlaying] = useState(false);
+  const [autoSkipping, setAutoSkipping] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [bgMode, setBgMode] = useState<BackgroundVisualMode>('fluid');
   const [hasDraggedCover, setHasDraggedCover] = useState(false);
@@ -438,7 +446,7 @@ export function StoryScreeningHall({
 
   const clearFallbackTimer = () => {
     if (fallbackTimerRef.current !== null) {
-      window.clearInterval(fallbackTimerRef.current);
+      window.clearTimeout(fallbackTimerRef.current);
       fallbackTimerRef.current = null;
     }
   };
@@ -482,9 +490,10 @@ export function StoryScreeningHall({
     }
   }, [scene, setSegmentProgress]);
 
-  // Play track audio on scene transitions — direct DOM ref progress update
+  // Play track audio on scene transitions — auto-skip unplayable tracks after a brief cue
   useEffect(() => {
     clearFallbackTimer();
+    setAutoSkipping(false);
 
     if (scene === 0) {
       audioEngine.stop();
@@ -501,61 +510,60 @@ export function StoryScreeningHall({
     }
 
     let cancelled = false;
+    let skipScheduled = false;
     const isCountdown = scene >= 1 && scene <= 10;
 
-    const startVisualTimer = (durationSec: number) => {
-      const start = performance.now();
+    const scheduleAutoSkip = () => {
+      if (cancelled || skipScheduled || !isCountdown) return;
+      skipScheduled = true;
+      setAutoSkipping(true);
+      setIsPlaying(false);
+      setSegmentProgress(scene, 1);
       clearFallbackTimer();
-      fallbackTimerRef.current = window.setInterval(() => {
+      fallbackTimerRef.current = window.setTimeout(() => {
         if (cancelled) return;
-        const elapsed = (performance.now() - start) / 1000;
-        const ratio = Math.min(1, elapsed / durationSec);
-        if (isCountdown) setSegmentProgress(scene, ratio);
-        if (ratio >= 1 && isCountdown) {
-          clearFallbackTimer();
+        fallbackTimerRef.current = null;
+        if (navDirRef.current === -1 && scene > 1) {
+          goPrev();
+        } else {
           goNext();
         }
-      }, 120);
+      }, 650);
     };
 
     if (track.previewUrl) {
-      audioEngine
-        .playTrack(track.previewUrl, {
-          onTimeUpdate: (cur, dur) => {
-            if (!cancelled && isCountdown) {
-              setSegmentProgress(scene, cur / Math.max(1, dur));
-            }
-          },
-          onPlayStateChange: (playing) => {
-            if (!cancelled) setIsPlaying(playing);
-          },
-          onEnded: () => {
-            if (!cancelled && isCountdown) {
-              goNext();
-            }
-          },
-          onError: () => {
-            if (!cancelled && isCountdown) {
-              startVisualTimer(14);
-            }
-          },
-        })
-        .then((ok) => {
-          if (!ok && !cancelled && isCountdown) {
-            startVisualTimer(14);
+      audioEngine.playTrack(track.previewUrl, {
+        onTimeUpdate: (cur, dur) => {
+          if (!cancelled && isCountdown) {
+            setSegmentProgress(scene, cur / Math.max(1, dur));
           }
-        });
+        },
+        onPlayStateChange: (playing) => {
+          if (!cancelled) setIsPlaying(playing);
+        },
+        onEnded: () => {
+          if (!cancelled && isCountdown) {
+            goNext();
+          }
+        },
+        onBlocked: () => {
+          // Autoplay policy blocked playback; track is valid so stay here until user taps Play
+          if (!cancelled) setIsPlaying(false);
+        },
+        onError: () => {
+          scheduleAutoSkip();
+        },
+      });
     } else if (isCountdown) {
       audioEngine.stop();
-      setIsPlaying(false);
-      startVisualTimer(14);
+      scheduleAutoSkip();
     }
 
     return () => {
       cancelled = true;
       clearFallbackTimer();
     };
-  }, [scene, activeTrack?.id, activeTrack?.previewUrl, setSegmentProgress, goNext]);
+  }, [scene, activeTrack?.id, activeTrack?.previewUrl, setSegmentProgress, goNext, goPrev]);
 
   // Keyboard navigation
   useEffect(() => {
@@ -1014,6 +1022,7 @@ export function StoryScreeningHall({
                 isNo1={isNo1}
                 scene={scene}
                 hasDraggedCover={hasDraggedCover}
+                autoSkipping={autoSkipping}
                 smoothTiltX={smoothTiltX}
                 smoothTiltY={smoothTiltY}
                 activeSlideDragXRef={activeSlideDragXRef}

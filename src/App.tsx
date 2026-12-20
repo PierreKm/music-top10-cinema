@@ -213,7 +213,7 @@ export function App() {
             <KineticText
               as="h1"
               text="年度音乐 Top 10"
-              className="justify-center text-[2.6rem] leading-[1.12] tracking-[0.04em] text-[#f5f3ee] sm:text-6xl lg:text-[4.5rem]"
+              className="justify-center text-[clamp(1.85rem,9vw,2.55rem)] leading-[1.12] tracking-[0.03em] text-[#f5f3ee] sm:text-6xl sm:tracking-[0.04em] lg:text-[4.5rem]"
             />
           </motion.div>
 
