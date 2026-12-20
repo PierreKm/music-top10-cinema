@@ -124,7 +124,8 @@ D:\Vibecoding\music top10\
 10. **创建页黑屏容错**：
     - `CreatorStudio` 是懒加载 chunk；部署替换旧资产后，旧标签页的 `import()` 会失败。必须保留 `AppErrorBoundary`，chunk 失败时先按 30 秒冷却自动整页刷新一次，仍失败则显示恢复面板，绝不能留黑屏。
     - `server/prod.ts` 对缺失的 `/assets/*.js` 不能回退到 `index.html`；应返回一次性的自刷新模块（同样带 30 秒冷却），让没有新错误边界的旧标签页也能自愈。其他缺失的 `/assets/*` 返回 404。
-11. **CD 书脊墨色**：不得再用单个 `palette[1]` 的亮度决定整条书脊所有文字的颜色。总览背景是竖向渐变，文字按画家/歌名/底部编号分区后，需用 `getCdSpineTheme` 按竖向区域采样 WCAG 对比度；现场渲染与 `cdShelfCaptureRenderer` 截图导出必须共用该 theme。年份从 `year` prop 读取，禁止硬编码。
+11. **CD 书脊墨色与文字尺寸**：不得再用单个 `palette[1]` 的亮度决定整条书脊所有文字的颜色。总览背景是竖向渐变，文字按歌手/歌名/底部编号分区后，需用 `getCdSpineTheme` 按竖向区域采样 WCAG 对比度；现场渲染与 `cdShelfCaptureRenderer` 截图导出必须共用该 theme。年份从 `year` prop 读取，禁止硬编码。
+    - 书脊竖向文字的 `maxHeight` 必须由 `rackH/capH/variant/isCompressed` 计算成**像素值**（见 `TaylorCdSpine`）；不要改回 `max-h-[42%]` / `max-h-[62%]` 百分比，部分旧 WebView 会把百分比 flex 项塌缩成一个字，造成「CD 书脊只剩首字」。
     - `src/index.css` 的 `text-size-adjust: 100%` 是刻意设置，用于防止移动端 WebView 自动放大导致书脊细字掉字。
 
 ---
@@ -180,13 +181,14 @@ D:\Vibecoding\music top10\
 - **CD 书脊根因**：书脊纸面是从 `palette[1]` 到 `palette[0]` 的竖向渐变，但旧逻辑只用 `palette[1]` 一个颜色定全条墨色。亮色顶部选中深色字后，沿竖向流下的歌手中段、歌名和底部年份逐渐被深色渐变吞掉，视觉上就像只剩首字、编号/年份消失。截图里的「09 编号消失 / 08 年份过淡」属于同一问题。
 - **CD 书脊修复**：
   - 新增 `src/utils/cdSpineTheme.ts`，为 artist / title / stamp 三个竖向区域分别在渐变色带取样，用 WCAG 相对亮度选黑/白墨色与次级透明度；现场渲染与 `cdShelfCaptureRenderer` 截图导出共用。
-  - CD 底部年份改为读取 `FinaleCdCollection` 的 `year` prop（不再硬编码 2026）。
+  - CD 底部年份改为读取 `FinaleCdCollection` 的 `year` prop（不再硬编码 2026）；2025 年测试报告的 10 根书脊均显示 2025。
+  - 竖向歌手/歌名的 `maxHeight` 由书脊高度、端盖高度、封面条高度和底部编号区高度计算成显式像素值，替代 `42%` / `62%` 百分比上限，避免旧 WebView 的 flex + 百分比高度把文字压成单字。
   - `index.css` 增加 `text-size-adjust: 100%`，避免移动端 WebView 自动字体放大继续压坏书脊微排版。
 - **验证**（2026-12-20，本地生产构建）：
   - `npm run build` 通过；`npm run verify:api` 全部通过；网易云示例歌单重新导入仍为 116/116。
   - CDP 用 Fetch 让首次 `CreatorStudio` 请求失败：自动整页刷新后第二次成功进入选歌台（2 次被拦截）。
   - 持续让所有 `CreatorStudio` 请求失败：冷却后显示错误恢复面板而非黑屏；关闭故障注入后点「重新加载」恢复选歌台。
   - 请求不存在的 `/assets/CreatorStudio-legacy-tab.js`：服务返回 `application/javascript; no-store` 的自刷新模块；页面发生一次 reload 并设置 30 秒冷却。
-  - 合成的亮黄绿→近黑渐变测试报告：旧构建出现 09 编号不可见、08 年份过淡；修复后编号/年份恢复，歌手与歌名全程可见。现场 390/480 宽度无横向溢出，截图导出 PNG 编号/年份完整。
+  - 合成的亮黄绿→近黑渐变测试报告：旧构建出现 09 编号不可见、08 年份过淡；修复后编号/年份恢复，歌手与歌名全程可见。现场 390/480/1280 宽度无横向溢出，选中 09 后其余压缩书脊与展开 CD 盒的编号/标题正常，截图导出 PNG 编号/年份完整。
   - WebKit（480×844，iPhone 视口）进入总览无 JS 异常；页面 `scrollWidth === innerWidth`。
   - 终场「我也要做」按钮正常切换到 `/create` 选歌台；现有 116 首歌单导入与试听匹配链路未受影响。

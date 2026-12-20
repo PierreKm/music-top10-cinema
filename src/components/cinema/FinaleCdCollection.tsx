@@ -194,6 +194,7 @@ interface TaylorCdSpineProps {
   track: TrackItem;
   palette: PaletteColors;
   year: number;
+  rackH: number;
   capH: number;
   isCompressed: boolean;
   isLocked: boolean;
@@ -203,7 +204,15 @@ interface TaylorCdSpineProps {
  * Photorealistic taylor.fyi/top-style CD jewel-case spine with molded clear end-caps,
  * 4 rotating record-label paper insert styles, auto contrast ink, and acrylic glare.
  */
-function TaylorCdSpine({ track, palette, year, capH, isCompressed, isLocked }: TaylorCdSpineProps) {
+function TaylorCdSpine({
+  track,
+  palette,
+  year,
+  rackH,
+  capH,
+  isCompressed,
+  isLocked,
+}: TaylorCdSpineProps) {
   const proxiedCover = track.coverUrl ? getProxiedImageUrl(track.coverUrl) : '';
   const theme = useMemo(
     () => getCdSpineTheme(palette, track.rank, Boolean(proxiedCover)),
@@ -218,6 +227,16 @@ function TaylorCdSpine({ track, palette, year, capH, isCompressed, isLocked }: T
   const artistSizeClass = isCompressed
     ? 'text-[7.5px]'
     : 'text-[9.5px] sm:text-[11px] lg:text-[11.5px]';
+
+  // Explicit pixel caps avoid a flex + percentage-height calculation that can
+  // collapse vertical-rl flex items to a single glyph in older WebViews.
+  const paperH = Math.max(0, rackH - capH * 2);
+  const topExtra =
+    variant === 0 && proxiedCover ? paperH * 0.15 : variant === 2 ? 22 : variant === 3 ? 8 : 0;
+  const stampH = isCompressed ? 23 : 44;
+  const textBoxH = Math.max(0, paperH - topExtra - stampH - 24);
+  const artistMaxH = Math.max(0, Math.floor(textBoxH * 0.42));
+  const titleMaxH = Math.max(0, Math.floor(textBoxH * 0.62));
 
   return (
     <div
@@ -308,11 +327,12 @@ function TaylorCdSpine({ track, palette, year, capH, isCompressed, isLocked }: T
         >
           {!isCompressed && (
             <span
-              className={`max-h-[42%] overflow-hidden text-ellipsis whitespace-nowrap font-medium tracking-[0.04em] ${artistSizeClass}`}
+              className={`overflow-hidden text-ellipsis whitespace-nowrap font-medium tracking-[0.04em] ${artistSizeClass}`}
               style={{
                 writingMode: 'vertical-rl',
                 textOrientation: 'mixed',
                 color: artistInk.muted,
+                maxHeight: artistMaxH,
               }}
             >
               {track.artist}
@@ -320,11 +340,12 @@ function TaylorCdSpine({ track, palette, year, capH, isCompressed, isLocked }: T
           )}
 
           <span
-            className={`max-h-[62%] overflow-hidden text-ellipsis whitespace-nowrap font-bold tracking-tight ${textSizeClass}`}
+            className={`overflow-hidden text-ellipsis whitespace-nowrap font-bold tracking-tight ${textSizeClass}`}
             style={{
               writingMode: 'vertical-rl',
               textOrientation: 'mixed',
               color: titleInk.primary,
+              maxHeight: titleMaxH,
             }}
           >
             {track.title}
@@ -744,6 +765,7 @@ export function FinaleCdCollection({
                         track={track}
                         palette={palette}
                         year={year}
+                        rackH={layout.rackH}
                         capH={layout.capH}
                         isCompressed={isCompressed}
                         isLocked={isLocked}
