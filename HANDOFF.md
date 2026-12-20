@@ -1,0 +1,145 @@
+# 项目交接文档（HANDOFF.md）
+
+> 面向后续接手开发 / 维护 / 部署的 AI Agent 或工程师。  
+> 项目路径：`D:\Vibecoding\music top10`  
+> 最后更新：2026-12-20（Round 23 终检完成，已具备公网发布条件）
+
+---
+
+## 1. 项目简介
+
+**2026 年度音乐 Top 10** —— 一个高质感、强交互的 DIY 年度音乐总结 Web 应用。用户可以通过歌单链接导入（网易云 / QQ 音乐 / Apple Music）、实时单曲搜索或手动录入挑出 10 首歌，拖拽排序后生成专属短链放映厅，支持：
+- 全屏 WebGL 丝绸流体 / Apple Music 四叶模糊肌理双背景切换（单 WebGL 上下文零重启 + 圆形 View Transition）
+- 30s 音频真实试听、内存 Blob 预加载缓存与自然淡入淡出
+- 手机端全屏左右滑屏直切（零回弹并行直切）与桌面端 3D 倾斜封面
+- 「总览」页高拟真水平 10-CD 书脊排（`taylor.fyi/top` 风格）↔ `2×5` 亚克力 CD 陈列柜两段式展开 + 局部截图导出
+- 实体打票机出纸动效 + 手撕效果的平整带封面音乐小票 PNG（含可扫码二维码，无条形码、无模拟折痕）
+
+---
+
+## 2. 技术栈与运行要求
+
+- **运行时**：**Node.js ≥ 22**（后端 `server/db.ts` 使用内置 `node:sqlite`，不可用时会自动降级到 JSON 文件存储）
+- **前端**：React 19 + TypeScript 5.7 + Vite 6 + Tailwind CSS v4 + Framer Motion 12 + `@dnd-kit` + `lucide-react` + `lz-string` + `qrcode`
+- **后端**：Hono 4 + `@hono/node-server` + `tsx`（同一套 `server/app.ts` 同时服务 Vite 开发中间件、`server/prod.ts` 生产服务器和 `api/index.ts` Vercel 入口）
+- **常用脚本**（`package.json`）：
+  - `npm run dev`：启动 Vite 开发服务器（端口 `5173`，内置 Hono `/api/*` 中间件）
+  - `npm run build`：`tsc --noEmit && vite build`（产物输出到 `dist/`）
+  - `npm start`：`tsx server/prod.ts`（读取 `PORT` 环境变量，默认 `3000`）
+  - `npm run verify:api`：运行 `scripts/verify-api.mjs`
+
+---
+
+## 3. 目录结构与关键文件索引
+
+```text
+D:\Vibecoding\music top10\
+├── Dockerfile                          # Node 22-slim 生产镜像（挂载 /app/data）
+├── .gitignore / .dockerignore
+├── DEPLOY.md                           # 面向中国大陆用户的零备案公网部署步骤
+├── HANDOFF.md                          # 本文档
+├── vercel.json / api/index.ts          # Serverless 部署备用入口
+├── index.html                          # Google Fonts + favicon + OG/Twitter meta
+├── public/favicon.svg                  # 极简黑胶 SVG 图标
+├── vite.config.ts                      # Tailwind v4 + Hono API 中间件 + manualChunks 拆包
+├── server/
+│   ├── app.ts                          # 核心 API（health/search/playlist/audio/reports + 限流 + 清洗）
+│   ├── prod.ts                         # 生产静态服务 + Gzip + 安全响应头 + 路径穿越防护
+│   ├── db.ts                           # node:sqlite 持久化（data/reports.db，支持 JSON 降级）
+│   ├── proxy.ts                        # /api/proxy/image 与 /api/proxy/audio 白名单防 SSRF 代理
+│   └── providers/
+│       ├── urlUtils.ts                 # 短链解析 + isSafePlaylistUrl 白名单主机校验
+│       ├── netease.ts / qqmusic.ts / applemusic.ts / itunes.ts
+└── src/
+    ├── App.tsx                         # 路由解析（/、/create、/demo、/s/:id）、懒加载 CreatorStudio、动态 title
+    ├── index.css                       # 字体变量、滚动条、桌面端限定 KineticText CSS、Shimmer 动画
+    ├── types/music.ts                  # Top10Report / TrackItem / PaletteColors 等核心类型
+    ├── data/demoReport.ts              # 内置示例歌单（demo-2026）与 6h localStorage 缓存水合
+    ├── components/
+    │   ├── cinema/
+    │   │   ├── FluidSoundCanvas.tsx    # WebGL 丝绸流体 & 模糊肌理核心渲染器
+    │   │   ├── StoryScreeningHall.tsx  # 放映厅主容器（序章/单曲 1..10/总览 11、滑屏切歌、控栏）
+    │   │   ├── DraggableAlbumCover.tsx # 单曲页纯方形封面（GPU 位移高光 + 3D 倾斜）
+    │   │   ├── FinaleCdCollection.tsx  # 总览 10-CD 书脊排 ↔ 2×5 陈列柜 + 局部截图按钮
+    │   │   ├── MicroSpectrumVisualizer.tsx # 24 根极细微频谱（单渐变缓存 + 单次 fill 批绘制）
+    │   │   └── PosterExportModal.tsx   # 打票机出纸 + 手撕动效 + 音乐小票弹窗（懒加载）
+    │   ├── studio/
+    │   │   └── CreatorStudio.tsx       # 选歌工作台（导入/搜索/手动添加 + 60fps 拖拽排序 + 预加载）
+    │   └── ui/
+    │       ├── KineticText.tsx         # 首页标题（无状态；波浪动效仅在桌面端 hover 生效）
+    │       ├── InteractiveHoverButton.tsx
+    │       ├── AnimatedBgToggler.tsx   # 纯图标圆形 View Transition 背景切换
+    │       ├── AnimatedCircularProgressBar.tsx
+    │       └── ShimmerButton.tsx
+    └── utils/
+        ├── audioEngine.ts              # 纯透传 Web Audio 引擎 + 12 条 Blob 预取缓存 + 自然淡入淡出
+        ├── receiptPosterRenderer.ts    # 平整无折痕、带 10 张封面缩略图、无条形码的小票 PNG 生成
+        ├── cdShelfCaptureRenderer.ts   # 总览专辑陈列局部截图 PNG 渲染
+        ├── colorPalette.ts             # 封面主色提取（paletteVersion = 3）
+        ├── shareCodec.ts               # LZString #d=... 无状态分享快照兜底（保留 plv）
+        ├── clipboard.ts                # Clipboard API + textarea execCommand 回退
+        └── mediaUrl.ts                 # 代理 URL 封装
+```
+
+---
+
+## 4. 关键 API 端点
+
+| 方法与路径 | 作用 | 限流 / 安全策略 |
+| --- | --- | --- |
+| `GET /api/health` | 健康检查 | 返回 `{ ok: true, timestamp }` |
+| `POST /api/playlist/import` | 导入网易云/QQ/Apple 公开歌单 | `30 / 5min`；先做 `isSafePlaylistUrl` 白名单校验，再逐跳解析重定向 |
+| `GET /api/search?q=...` | 聚合 iTunes TW/US + 网易云搜索 | `90 / 1min`；关键词截断 120 字符 |
+| `POST /api/audio/resolve` | 并发匹配缺失的 30s 试听与封面 | `30 / 5min`；最多 12 首 |
+| `POST /api/reports` | 保存 10 首歌报告并返回短链 ID | `20 / 10min`；请求体 `≤ 2MB`；清洗URL/色值/`year`，保留 `paletteVersion` |
+| `GET /api/reports/:id` | 读取报告详情 | `Cache-Control: public, max-age=300` |
+| `GET /api/proxy/image?url=...` | 代理封面防跨域 | 仅白名单域名，逐跳校验重定向，限制 `8MB`，禁 `svg`，带 `nosniff` + CSP |
+| `GET /api/proxy/audio?url=...` | 代理音频（支持 Range） | 仅白名单域名，逐跳校验重定向，校验音频 Content-Type，不经过 Gzip |
+
+---
+
+## 5. 已固化的设计约束（接手修改时切勿破坏）
+
+1. **无歌词功能**：已按用户要求彻底移除歌词面板与 `/api/lyrics`，不要重新引入。
+2. **单曲页无 CD 盒 / 无旋转光盘**：单曲放映页仅展示纯粹方形封面 + 微频谱；CD 盒材质仅用于「总览」页。
+3. **默认背景模式恒为 `fluid`**：每次加载默认丝绸流体（非 `apple-blur`），底部按钮为纯图标（`36×36px`）无可见「背景」文字。
+4. **总览页性能禁忌**：**不要**给 10 根 CD 书脊或 10 张展开卡片加 `backdrop-filter: blur(...)` 或 `contain: layout style paint`（会触发 WebGL 回读卡顿或 Chromium 合成层空白帧 Bug）。
+5. **WebGL 单例与零拷贝**：`FluidSoundCanvas` 必须保持单一初始化（`useEffect(..., [])`）；当前使用 `preserveDrawingBuffer: false`，通过挂载在 canvas 上的 `__renderSyncFrame()` 给 `AnimatedBgToggler` 和 `cdShelfCaptureRenderer` 提供同步截图帧，不要随意删除该钩子。
+6. **音频纯透传**：`audioEngine.ts` 的节点拓扑必须保持 `MediaElementSource → Analyser → Gain → Destination`，不要添加 EQ/滤镜/变调；手动切歌淡出 `0.18s` / 淡入 `0.22s`，曲终自动淡出 `2.5s`。
+7. **音乐小票样式**：平整暖米色纸面、带 10 张迷你专辑封面、**无条形码、无模拟折痕**；仅弹窗底部「保存小票」保留 `ShimmerButton` 流光，总览页「音乐小票」按钮为低调暗色毛玻璃胶囊；仅保存小票时触发手撕动效。
+8. **移动端 vs 桌面端差异**：
+   - 首页 `年度音乐 Top 10` 在手机端为纯静态衬线文字（波浪悬停仅在 `@media (min-width: 640px) and (hover: hover) and (pointer: fine)` 生效）。
+   - 总览页手机端操作按钮为单行居中（`音乐小票 / 分享链接 / ↻ / +`）；桌面端 `重看 / 我也要做` 默认图标圆按钮、悬停展开文字。
+   - 制作台手机端拖拽使用 `MouseSensor` + 零延迟 `TouchSensor`、`32×40px` 抓手、去掉手机端 `backdrop-blur-xl` 与嵌套滚动裁剪。
+   - 单曲页滑屏切歌使用每幕独立的 `localDragX` + `AnimatePresence mode="popLayout"` 并行直切（防止松手回弹）。
+
+---
+
+## 6. 常见踩坑与排查备忘
+
+- **Tailwind CSS v4 + Vite dev server 偶发缓存旧 CSS**：修改 `src/index.css` 后如 dev server 行为异常，重启 `npm run dev` 或用 `curl http://localhost:5173/src/index.css` 核对；生产构建 `npm run build` 始终读取最新源文件。
+- **Windows 本地测试端口 `3000` 占用**：本地若提示 `EADDRINUSE`，用 `$env:PORT='3099'; npm start`。
+- **网络环境下的 Cloudflare Tunnel**：若网络阻断 UDP/QUIC，执行 `cloudflared tunnel` 需显式加 `--protocol http2`。
+- **Browser 自动化沙盒**：如果使用禁用了 `page.evaluate()` 的 WebView 工具验证，依赖 DOM 属性（如 `data-gl-fps`、`data-gl-p95-ms`、`data-gl-trail-active`、`data-gl-inits`、`data-rack-open`、`data-drag-handle`）和 `boundingBox()` 即可完成全部遥测与布局断言。
+- **当前已知的正常无害日志**：快速切歌时浏览器 Network 面板可能出现 `net::ERR_ABORTED`（对 `/api/proxy/audio` 的上一首未完流的主动中断），属正常现象。
+
+---
+
+## 7. 当前构建与验证基线（Round 23）
+
+- **构建**：`npm run build` → `0` 错误、`0` 体积警告（`3.77s`）
+  - 主入口 `dist/assets/index-*.js`：`119.87 kB`（Gzip `38.75 kB`）
+  - 按需懒加载：`CreatorStudio-*.js`（`24.73 kB`）、`PosterExportModal-*.js`（`41.58 kB`）
+  - 拆分 Vendor：`vendor-react` / `vendor-motion` / `vendor-dnd`
+- **性能基线**：240Hz 显示器实测桌面首页与单曲页扫频 **`240.0–240.1 FPS / p95 4.3ms`**（`fluid ↔ apple-blur` 双向切换零黑帧零重建）。
+- **安全校验**：SSRF 阻断 `400`、非法代理 IP 阻断 `403`、Gzip + `nosniff` + `Referrer-Policy` + `X-Frame-Options` 全通过、`paletteVersion: 3` 正常持久化。
+- **部署文件状态**：`.gitignore`、`.dockerignore`、`Dockerfile`、`DEPLOY.md`、`HANDOFF.md` 均已就位，**尚未执行 `git init` / 推送 GitHub**（等待用户按 `DEPLOY.md` 第 1 步操作）。
+
+---
+
+## 8. 后续可继续迭代的方向（可选）
+
+- 为中国大陆用户增加 **字体自托管或国内 CDN 镜像**，消除 Google Fonts 在部分弱网下的首次加载延迟。
+- 为自定义分享短链补充 **管理/删除机制** 或 **访问量统计**（当前仅按 ID 读写，未做鉴权管理后台）。
+- 若未来迁移到 Vercel 等无持久磁盘平台，可把 `server/db.ts` 替换为 Upstash Redis / Vercel Postgres / Cloudflare D1（目前无 DB 时仍可依赖 URL `#d=...` 快照兜底）。
+- 为常用页面增加自动化 Playwright/Vitest 回归测试脚本（当前验证集中在 `scripts/verify-api.mjs` 与 `scripts/verify-parsers.ts`）。

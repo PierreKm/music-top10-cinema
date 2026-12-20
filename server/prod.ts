@@ -1,0 +1,97 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { serve } from '@hono/node-server';
+import { Hono } from 'hono';
+import { compress } from 'hono/compress';
+import { apiApp } from './app.js';
+
+const app = new Hono();
+
+// Baseline security headers for public deployment
+app.use('*', async (c, next) => {
+  await next();
+  c.header('X-Content-Type-Options', 'nosniff');
+  c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+  c.header('X-Frame-Options', 'SAMEORIGIN');
+});
+
+// Gzip/deflate compression for HTML/JS/CSS/JSON/SVG (skip binary/Range media proxy streams)
+const compressMw = compress();
+app.use('*', async (c, next) => {
+  const p = c.req.path;
+  if (p.startsWith('/api/proxy/')) {
+    return next();
+  }
+  return compressMw(c, next);
+});
+
+app.route('/', apiApp);
+
+const distDir = path.resolve(process.cwd(), 'dist');
+
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.json': 'application/json; charset=utf-8',
+  '.woff2': 'font/woff2',
+};
+
+app.get('*', (c) => {
+  const reqPath = new URL(c.req.url).pathname;
+  if (reqPath.startsWith('/api/')) {
+    return c.json({ error: 'Not Found' }, 404);
+  }
+  let decodedPath = reqPath;
+  try {
+    decodedPath = decodeURIComponent(reqPath);
+  } catch {
+    return c.text('Bad Request', 400);
+  }
+  const relPath = decodedPath.replace(/^[/\\]+/, '');
+  const candidate = path.resolve(distDir, relPath);
+  const insideDist = candidate.startsWith(distDir + path.sep);
+  const baseName = path.basename(candidate);
+
+  if (
+    relPath.length > 0 &&
+    insideDist &&
+    !baseName.startsWith('.') &&
+    fs.existsSync(candidate) &&
+    fs.statSync(candidate).isFile()
+  ) {
+    const ext = path.extname(candidate).toLowerCase();
+    const content = fs.readFileSync(candidate);
+    const isHashedAsset = relPath.startsWith('assets/') || relPath.startsWith('assets\\');
+    return new Response(content, {
+      status: 200,
+      headers: {
+        'Content-Type': MIME[ext] || 'application/octet-stream',
+        'Cache-Control':
+          ext === '.html'
+            ? 'no-cache'
+            : isHashedAsset
+              ? 'public, max-age=31536000, immutable'
+              : 'public, max-age=86400',
+      },
+    });
+  }
+  const indexHtml = path.join(distDir, 'index.html');
+  if (fs.existsSync(indexHtml)) {
+    c.header('Cache-Control', 'no-cache');
+    return c.html(fs.readFileSync(indexHtml, 'utf-8'));
+  }
+  return c.text('Build output dist/index.html not found. Run npm run build first.', 500);
+});
+
+const port = Number(process.env.PORT || 3000);
+serve({ fetch: app.fetch, port }, (info) => {
+  console.log(`🎵 Music Top 10 Story Screening Hall running at http://localhost:${info.port}`);
+});

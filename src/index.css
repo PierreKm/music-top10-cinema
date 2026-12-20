@@ -1,0 +1,159 @@
+@import "tailwindcss";
+
+:root {
+  --font-display: "Cormorant Garamond", "Noto Serif SC", Georgia, serif;
+  --font-sans: "Space Grotesk", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-kinetic: "Cormorant Garamond", "Noto Serif SC", Georgia, serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    overflow-x: hidden;
+    background-color: #0a0a0c;
+    color: #f5f3ee;
+    font-family: var(--font-sans);
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom subtle scrollbars */
+.thin-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+.thin-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.thin-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 9999px;
+}
+.thin-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+@keyframes slow-pulse {
+  0%, 100% { opacity: 0.6; transform: scale(1); }
+  50% { opacity: 1; transform: scale(1.03); }
+}
+
+.animate-slow-pulse {
+  animation: slow-pulse 5s ease-in-out infinite;
+}
+
+/* Magic UI KineticText: desktop-only editorial variable serif font-weight wave */
+.kinetic-text {
+  font-family: var(--font-kinetic);
+}
+
+.kinetic-char {
+  display: inline-block;
+  font-weight: 300;
+}
+
+@media (min-width: 640px) and (hover: hover) and (pointer: fine) {
+  .kinetic-text {
+    --hover-padding: calc(1em / 16);
+    --text-stroke-width: calc(1em * 42 / 6000);
+  }
+
+  .kinetic-char {
+    -webkit-text-stroke-width: var(--text-stroke-width);
+    -webkit-text-stroke-color: transparent;
+    will-change: transform;
+    transition:
+      font-weight 0.36s cubic-bezier(0.22, 1, 0.36, 1),
+      -webkit-text-stroke-color 0.36s ease,
+      padding 0.36s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .kinetic-char:hover {
+    font-weight: 900;
+    -webkit-text-stroke-color: currentColor;
+    padding-inline: var(--hover-padding);
+    transform: translateY(-0.025em);
+  }
+
+  .kinetic-char:has(+ .kinetic-char:hover),
+  .kinetic-char:hover + .kinetic-char {
+    font-weight: 600;
+    padding-inline: calc(var(--hover-padding) * 0.7);
+    transform: translateY(-0.012em);
+  }
+
+  .kinetic-char:has(+ .kinetic-char + .kinetic-char:hover),
+  .kinetic-char:hover + .kinetic-char + .kinetic-char {
+    font-weight: 450;
+    padding-inline: calc(var(--hover-padding) * 0.35);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kinetic-char {
+    transition: none;
+  }
+}
+
+/* Magic UI AnimatedThemeToggler View Transitions */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+html[data-magicui-theme-vt="active"]::view-transition-group(root) {
+  animation-duration: var(--magicui-theme-toggle-vt-duration);
+}
+
+html[data-magicui-theme-vt="active"]::view-transition-new(root) {
+  clip-path: var(--magicui-theme-vt-clip-from);
+}
+
+/* Magic UI ShimmerButton */
+.shimmer-cq {
+  container-type: size;
+}
+
+@keyframes shimmer-slide {
+  to {
+    transform: translate(calc(100cqw - 100%), 0);
+  }
+}
+
+@keyframes spin-around {
+  0% {
+    transform: translateZ(0) rotate(0deg);
+  }
+  15%,
+  35% {
+    transform: translateZ(0) rotate(90deg);
+  }
+  65%,
+  85% {
+    transform: translateZ(0) rotate(270deg);
+  }
+  100% {
+    transform: translateZ(0) rotate(360deg);
+  }
+}
+
+.animate-shimmer-slide {
+  animation: shimmer-slide var(--speed) ease-in-out infinite alternate;
+}
+
+.animate-spin-around {
+  animation: spin-around calc(var(--speed) * 2) infinite linear;
+}
