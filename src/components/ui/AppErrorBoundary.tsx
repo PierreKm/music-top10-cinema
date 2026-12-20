@@ -1,5 +1,4 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
-import { Loader2 } from 'lucide-react';
 
 interface AppErrorBoundaryProps {
   children: ReactNode;
@@ -7,7 +6,6 @@ interface AppErrorBoundaryProps {
 
 interface AppErrorBoundaryState {
   error: Error | null;
-  autoReloading: boolean;
 }
 
 const CHUNK_RELOAD_KEY = 'music-top10:chunk-reload-at';
@@ -49,7 +47,7 @@ function releaseAutoReloadSlot() {
 }
 
 export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorBoundaryState> {
-  state: AppErrorBoundaryState = { error: null, autoReloading: false };
+  state: AppErrorBoundaryState = { error: null };
   private reloadTimer: number | null = null;
 
   static getDerivedStateFromError(error: unknown): Partial<AppErrorBoundaryState> {
@@ -62,7 +60,6 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
 
     if (!isChunkLoadError(normalized) || !claimAutoReloadSlot()) return;
 
-    this.setState({ autoReloading: true });
     this.reloadTimer = window.setTimeout(() => {
       this.reloadTimer = null;
       window.location.reload();
@@ -87,66 +84,35 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
   };
 
   render() {
-    const { error, autoReloading } = this.state;
+    const { error } = this.state;
     if (!error) return this.props.children;
-
-    const chunkError = isChunkLoadError(error);
 
     return (
       <div
         data-app-error-boundary="true"
         role="alert"
-        className="flex min-h-dvh flex-col items-center justify-center gap-5 bg-[#0a0a0c] px-6 py-12 text-center text-[#f5f3ee]"
+        className="flex min-h-dvh flex-col items-center justify-center gap-7 bg-[#0a0a0c] px-6 py-12 text-center text-[#f5f3ee]"
       >
-        <p className="font-mono-num text-[11px] tracking-[0.32em] text-white/45 uppercase">
-          TOP 10 · 2026
-        </p>
+        <h1 className="font-display text-3xl leading-tight font-medium sm:text-4xl">
+          {isChunkLoadError(error) ? '页面资源已更新' : '页面暂时无法显示'}
+        </h1>
 
-        <div className="flex flex-col items-center gap-2.5">
-          <h1 className="font-display text-3xl leading-tight font-medium sm:text-4xl">
-            {chunkError ? '页面资源已更新' : '页面暂时无法显示'}
-          </h1>
-          <p className="max-w-md text-sm leading-6 text-white/60">
-            {autoReloading
-              ? '正在载入最新版本，请稍候…'
-              : chunkError
-                ? '应用刚刚更新了版本。重新载入一次，就能继续使用。'
-                : '刚才的内容没有渲染完成。重新载入通常即可恢复。'}
-          </p>
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          <button
+            type="button"
+            onClick={this.handleReload}
+            className="h-11 cursor-pointer rounded-full bg-[#f5f3ee] px-7 text-sm font-medium text-[#141413] transition hover:bg-white active:scale-[0.98]"
+          >
+            重新加载
+          </button>
+          <button
+            type="button"
+            onClick={this.handleHome}
+            className="h-11 cursor-pointer rounded-full border border-white/20 px-7 text-sm text-white/85 transition hover:border-white/40 hover:bg-white/[0.06] active:scale-[0.98]"
+          >
+            返回首页
+          </button>
         </div>
-
-        {autoReloading ? (
-          <span className="flex items-center gap-2 text-xs tracking-[0.16em] text-white/55">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            正在自动重新载入
-          </span>
-        ) : (
-          <div className="flex flex-wrap items-center justify-center gap-3">
-            <button
-              type="button"
-              onClick={this.handleReload}
-              className="h-11 cursor-pointer rounded-full bg-[#f5f3ee] px-7 text-sm font-medium text-[#141413] transition hover:bg-white active:scale-[0.98]"
-            >
-              重新加载
-            </button>
-            <button
-              type="button"
-              onClick={this.handleHome}
-              className="h-11 cursor-pointer rounded-full border border-white/20 px-7 text-sm text-white/85 transition hover:border-white/40 hover:bg-white/[0.06] active:scale-[0.98]"
-            >
-              返回首页
-            </button>
-          </div>
-        )}
-
-        <details className="w-full max-w-[min(92vw,540px)] text-left">
-          <summary className="cursor-pointer text-center text-[11px] tracking-[0.12em] text-white/35 transition hover:text-white/60">
-            查看错误信息
-          </summary>
-          <pre className="mt-3 max-h-40 overflow-auto rounded-xl border border-white/10 bg-white/[0.04] p-3 font-mono-num text-[11px] leading-5 break-words whitespace-pre-wrap text-white/45">
-            {error.message || String(error)}
-          </pre>
-        </details>
       </div>
     );
   }
