@@ -2,7 +2,7 @@
 
 > 面向后续接手开发 / 维护 / 部署的 AI Agent 或工程师。  
 > 项目路径：`D:\Vibecoding\music top10`  
-> 最后更新：2026-12-20（Round 26：精简错误恢复页）
+> 最后更新：2026-12-20（Round 27：修复音乐小票二维码空白）
 
 ---
 
@@ -75,7 +75,7 @@ D:\Vibecoding\music top10\
     │       └── ShimmerButton.tsx
     └── utils/
         ├── audioEngine.ts              # 纯透传 Web Audio 引擎 + 12 条 Blob 预取缓存 + 自然淡入淡出
-        ├── receiptPosterRenderer.ts    # 平整无折痕、带 10 张封面缩略图、无条形码的小票 PNG 生成
+        ├── receiptPosterRenderer.ts    # 平整无折痕、带 10 张封面缩略图、短链二维码、无条形码的小票 PNG 生成
         ├── cdShelfCaptureRenderer.ts   # 总览专辑陈列局部截图 PNG 渲染
         ├── cdSpineTheme.ts             # CD 书脊背景/分区墨色统一计算（现场与截图共用，WCAG 对比度）
         ├── colorPalette.ts             # 封面主色提取（paletteVersion = 3）
@@ -110,7 +110,7 @@ D:\Vibecoding\music top10\
 4. **总览页性能禁忌**：**不要**给 10 根 CD 书脊或 10 张展开卡片加 `backdrop-filter: blur(...)` 或 `contain: layout style paint`（会触发 WebGL 回读卡顿或 Chromium 合成层空白帧 Bug）。
 5. **WebGL 单例与零拷贝**：`FluidSoundCanvas` 必须保持单一初始化（`useEffect(..., [])`）；当前使用 `preserveDrawingBuffer: false`，通过挂载在 canvas 上的 `__renderSyncFrame()` 给 `AnimatedBgToggler` 和 `cdShelfCaptureRenderer` 提供同步截图帧，不要随意删除该钩子。
 6. **音频纯透传**：`audioEngine.ts` 的节点拓扑必须保持 `MediaElementSource → Analyser → Gain → Destination`，不要添加 EQ/滤镜/变调；手动切歌淡出 `0.18s` / 淡入 `0.22s`，曲终自动淡出 `2.5s`。
-7. **音乐小票样式**：平整暖米色纸面、带 10 张迷你专辑封面、**无条形码、无模拟折痕**；仅弹窗底部「保存小票」保留 `ShimmerButton` 流光，总览页「音乐小票」按钮为低调暗色毛玻璃胶囊；仅保存小票时触发手撕动效。
+7. **音乐小票样式**：平整暖米色纸面、带 10 张迷你专辑封面、**无条形码、无模拟折痕**；仅弹窗底部「保存小票」保留 `ShimmerButton` 流光，总览页「音乐小票」按钮为低调暗色毛玻璃胶囊；仅保存小票时触发手撕动效。小票二维码必须编码短链 `/s/:id`（不带 `#d=` 快照），并用 `QRCode.create` 的模块矩阵直接 `fillRect` 绘制；不要改回 `qrcode.toCanvas` + 离屏 canvas + `multiply`，也不要将完整分享快照塞进二维码。
 8. **移动端 vs 桌面端差异**：
    - 首页 `年度音乐 Top 10` 在手机端为纯静态衬线文字（波浪悬停仅在 `@media (min-width: 640px) and (hover: hover) and (pointer: fine)` 生效）。
    - 总览页手机端操作按钮为单行居中（`音乐小票 / 分享链接 / ↻ / +`）；桌面端 `重看 / 我也要做` 默认图标圆按钮、悬停展开文字。
@@ -201,3 +201,21 @@ D:\Vibecoding\music top10\
 - 现在恢复页只保留一行标题和「重新加载 / 返回首页」两个按钮：chunk 加载失败标题为「页面资源已更新」，其他渲染异常为「页面暂时无法显示」。
 - 自动整页刷新、30 秒冷却和按钮恢复逻辑保持不变；错误仍写入控制台日志便于排查。
 - 验证：`npm run build` 通过；本地与 Railway 线上用 chunk 请求失败注入复测，恢复页只显示标题与两个按钮，点击「重新加载」可恢复选歌台。
+
+---
+
+## 12. Round 27：音乐小票二维码修复（2026-12-20）
+
+- **问题**：用户反馈保存出的音乐小票右下角二维码区域只有空框，没有可扫描模块。
+- **旧实现风险**：
+  - 通过 `qrcode.toCanvas` 在离屏 canvas 上逐像素 `putImageData`，再用 `globalCompositeOperation='multiply'` 缩到 156px 绘制；部分移动 WebView 会得到空白二维码。
+  - 二维码优先编码完整分享链接（含 `#d=` 报告快照）。快照较长时会生成版本 39–40 的高密度码，在 156px 小票尺寸下很难扫，甚至视觉上糊成一片。
+- **修复**：
+  - 二维码只编码短链 `shareUrl.split('#')[0]`（即 `/s/:id`）；「复制链接」按钮仍保留完整 `#d=` 回退快照。
+  - 用 `QRCode.create` 取得模块矩阵，直接在纸张 canvas 上按整数模块尺寸 `fillRect` 绘制（带 1 模块静区）；移除离屏 QR canvas 与 `multiply` 合成。
+  - 纠错级别先尝试 M，失败再降级 L；最终无法生成时显式抛错，不再静默留空框。
+- **验证**（2026-12-20，本地生产构建）：
+  - `npm run build` 通过。
+  - 对（原逻辑会让二维码编码 2KBZQcfs 报告完整快照的）测试报告保存小票，二维码现指向短链 `http://127.0.0.1:3223/s/2KBZQcfs`；用 `jsQR` 从最终 1080×1880 PNG 中成功解码，模块清晰可扫。
+  - 预览与「保存小票」PNG 都包含二维码；Chrome 与 WebKit（iPhone 视口，关闭 WebGL 隔离运行）均验证到可解码二维码。
+  - 对包含 `#d=` 的分享链接，二维码仍走短链，复制链接保留 hash fallback。

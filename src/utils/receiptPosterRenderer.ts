@@ -3,6 +3,56 @@ import type { Top10Report } from '../types/music';
 import { getFallbackPalette } from './colorPalette';
 import { getProxiedImageUrl } from './mediaUrl';
 
+type QrModules = ReturnType<typeof QRCode.create>['modules'];
+
+function createQrModules(url: string): QrModules | null {
+  for (const errorCorrectionLevel of ['M', 'L'] as const) {
+    try {
+      return QRCode.create(url, { errorCorrectionLevel }).modules;
+    } catch {
+      // Try a lower error-correction level before giving up on the short link.
+    }
+  }
+  return null;
+}
+
+/**
+ * Draw QR modules straight onto the receipt canvas. Rendering through a
+ * detached QR canvas (qrcode.toCanvas) has produced empty squares on some
+ * mobile WebViews; direct pixel-aligned module drawing avoids that path.
+ */
+function drawQrModules(
+  ctx: CanvasRenderingContext2D,
+  modules: QrModules,
+  x: number,
+  y: number,
+  size: number,
+): void {
+  const quietZone = 1;
+  const totalModules = modules.size + quietZone * 2;
+  const cell = Math.max(1, Math.floor(size / totalModules));
+  const drawnSize = cell * totalModules;
+  const offset = Math.floor((size - drawnSize) / 2);
+
+  ctx.save();
+  ctx.fillStyle = '#F0EAE0';
+  ctx.fillRect(x, y, size, size);
+  ctx.fillStyle = '#1B1A17';
+  for (let row = 0; row < modules.size; row += 1) {
+    for (let col = 0; col < modules.size; col += 1) {
+      if (modules.data[row * modules.size + col]) {
+        ctx.fillRect(
+          x + offset + (col + quietZone) * cell,
+          y + offset + (row + quietZone) * cell,
+          cell,
+          cell,
+        );
+      }
+    }
+  }
+  ctx.restore();
+}
+
 function loadReceiptCover(url: string): Promise<HTMLImageElement | null> {
   if (!url) return Promise.resolve(null);
   return new Promise((resolve) => {
@@ -455,29 +505,17 @@ export async function renderReceiptPoster(
 
   // 6. Clean Footer (NO barcode): Red Script "Thank You!" + Archive Caption | Paper-Blended QR Code
   const qrSize = 156;
-  const qrCanvas = document.createElement('canvas');
-  try {
-    await QRCode.toCanvas(qrCanvas, shareUrl, {
-      width: qrSize,
-      margin: 1,
-      errorCorrectionLevel: 'M',
-      color: { dark: '#1B1A17', light: '#F0EAE0' },
-    });
-  } catch {
-    const baseOnly = shareUrl.split('#')[0];
-    await QRCode.toCanvas(qrCanvas, baseOnly, {
-      width: qrSize,
-      margin: 1,
-      color: { dark: '#1B1A17', light: '#F0EAE0' },
-    });
-  }
-
   const FOOTER_Y = 1492;
   const qrX = PAD_R - qrSize;
-  ctx.save();
-  ctx.globalCompositeOperation = 'multiply';
-  ctx.drawImage(qrCanvas, qrX, FOOTER_Y, qrSize, qrSize);
-  ctx.restore();
+  // Keep the printed QR on the canonical short report link. The copied share
+  // link may add a #d= snapshot fallback, but that payload makes the QR far too
+  // dense to scan reliably at the receipt's 156px size.
+  const qrUrl = shareUrl.split('#')[0];
+  const qrModules = createQrModules(qrUrl);
+  if (!qrModules) {
+    throw new Error('无法生成放映厅二维码');
+  }
+  drawQrModules(ctx, qrModules, qrX, FOOTER_Y, qrSize);
   ctx.strokeStyle = 'rgba(28, 26, 23, 0.24)';
   ctx.lineWidth = 1.2;
   ctx.strokeRect(qrX - 4, FOOTER_Y - 4, qrSize + 8, qrSize + 8);
