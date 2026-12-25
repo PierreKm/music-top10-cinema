@@ -1,3 +1,7 @@
+import '@fontsource/courier-prime/latin-400.css';
+import '@fontsource/courier-prime/latin-700.css';
+import '@fontsource/caveat/latin-600.css';
+import '@fontsource/caveat/latin-700.css';
 import QRCode from 'qrcode';
 import type { Top10Report } from '../types/music';
 import { getFallbackPalette } from './colorPalette';

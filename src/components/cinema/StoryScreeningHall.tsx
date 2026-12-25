@@ -255,16 +255,26 @@ export function StoryScreeningHall({
     }
   }, [scene]);
 
-  // Preload all 10 cover images in parallel
+  // Prioritize opening 2 covers (NO.10 -> NO.09), then warm the remaining 8 slightly later
+  // so opening audio & covers don't contend on weak mobile networks.
   useEffect(() => {
-    for (const t of rankedTracks) {
-      if (t.coverUrl) {
-        const img = new Image();
-        img.crossOrigin = 'anonymous';
-        img.src = getProxiedImageUrl(t.coverUrl);
-      }
-    }
-  }, [rankedTracks.map((t) => t.coverUrl).join('|')]);
+    const ordered = [...rankedTracks].sort((a, b) => b.rank - a.rank);
+    const preload = (track: TrackItem) => {
+      if (!track.coverUrl) return;
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.src = getProxiedImageUrl(track.coverUrl);
+    };
+    ordered.slice(0, 2).forEach(preload);
+    const rest = ordered.slice(2);
+    if (rest.length === 0) return;
+    const timer = window.setTimeout(() => {
+      rest.forEach(preload);
+    }, 250);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [rankedTracks.map((t) => `${t.rank}:${t.coverUrl}`).join('|')]);
 
   // Re-extract authentic v3 palettes automatically for legacy saved reports
   useEffect(() => {

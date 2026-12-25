@@ -9,8 +9,9 @@ import { DEMO_REPORT_ID, getInitialDemoReport, hydrateDemoReport } from './data/
 import type { PaletteColors, Top10Report } from './types/music';
 import { buildShareUrl, extractHashPayload } from './utils/shareCodec';
 
+const loadCreatorStudio = () => import('./components/studio/CreatorStudio');
 const CreatorStudio = lazy(() =>
-  import('./components/studio/CreatorStudio').then((m) => ({ default: m.CreatorStudio })),
+  loadCreatorStudio().then((m) => ({ default: m.CreatorStudio })),
 );
 
 type RouteState =
@@ -313,6 +314,12 @@ export function App() {
           >
             <InteractiveHoverButton
               variant="light"
+              onMouseEnter={() => {
+                void loadCreatorStudio();
+              }}
+              onFocus={() => {
+                void loadCreatorStudio();
+              }}
               onClick={() => navigate('/create')}
             >
               制作我的 Top 10

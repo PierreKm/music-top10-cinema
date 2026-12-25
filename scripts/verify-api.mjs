@@ -51,21 +51,94 @@ async function run() {
     console.log('✅ /api/playlist/import unsupported domain properly returns 400');
   }
 
-  // 5. SSRF protection on proxy
+  // 5. SSRF protection on proxy (loopback, non-allowlisted domain, non-standard port, credentials)
   {
     const res = await fetch(`${BASE}/api/proxy/image?url=${encodeURIComponent('http://127.0.0.1:8080/secret')}`);
     assert.equal(res.status, 403, 'proxy should reject loopback IP with 403');
     const res2 = await fetch(`${BASE}/api/proxy/image?url=${encodeURIComponent('https://evil.example.com/x.jpg')}`);
     assert.equal(res2.status, 403, 'proxy should reject non-allowlisted domain with 403');
-    console.log('✅ /api/proxy/image SSRF allowlist rejects forbidden hosts (403)');
+    const res3 = await fetch(`${BASE}/api/proxy/image?url=${encodeURIComponent('http://music.126.net:8080/a.jpg')}`);
+    assert.equal(res3.status, 403, 'proxy should reject non-standard port with 403');
+    const res4 = await fetch(`${BASE}/api/proxy/image?url=${encodeURIComponent('https://user:pass@music.126.net/a.jpg')}`);
+    assert.equal(res4.status, 403, 'proxy should reject URL credentials with 403');
+    console.log('✅ /api/proxy/image SSRF allowlist rejects forbidden hosts, ports & credentials (403)');
   }
 
-  // 6. Valid image proxy CORS header
+  // 5b. Playlist import SSRF port/credential rejection & real body size limits
+  {
+    const portRes = await fetch(`${BASE}/api/playlist/import`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ input: 'https://music.163.com:8443/playlist?id=123' }),
+    });
+    assert.equal(portRes.status, 400, 'playlist import should reject non-standard port with 400');
+
+    const credRes = await fetch(`${BASE}/api/playlist/import`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ input: 'https://user:pass@music.163.com/playlist?id=123' }),
+    });
+    assert.equal(credRes.status, 400, 'playlist import should reject URL credentials with 400');
+
+    const bigImport = await fetch(`${BASE}/api/playlist/import`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ input: 'x'.repeat(18 * 1024) }),
+    });
+    assert.equal(bigImport.status, 413, 'playlist import >16KB should return 413');
+
+    const bigResolve = await fetch(`${BASE}/api/audio/resolve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tracks: [{ title: 'x'.repeat(70 * 1024) }] }),
+    });
+    assert.equal(bigResolve.status, 413, 'audio resolve >64KB should return 413');
+    console.log('✅ SSRF port/credential guards & JSON body size limits (413) OK');
+  }
+
+  // 5c. CORS tightening
+  {
+    const evilCors = await fetch(`${BASE}/api/search?q=test`, {
+      headers: { Origin: 'https://evil.example.com' },
+    });
+    assert.equal(
+      evilCors.headers.get('access-control-allow-origin'),
+      null,
+      'untrusted origin must not receive Access-Control-Allow-Origin',
+    );
+    const trustedCors = await fetch(`${BASE}/api/search?q=test`, {
+      headers: { Origin: 'https://yearintop10.site' },
+    });
+    assert.equal(
+      trustedCors.headers.get('access-control-allow-origin'),
+      'https://yearintop10.site',
+      'trusted origin should receive matching Access-Control-Allow-Origin',
+    );
+    console.log('✅ API CORS tightening OK (blocks evil origin, allows yearintop10.site)');
+  }
+
+  // 6. Valid image proxy CORS, CSP, Cache-Control & ETag/304
   if (sampleCoverUrl) {
     const res = await fetch(`${BASE}/api/proxy/image?url=${encodeURIComponent(sampleCoverUrl)}`);
     assert.equal(res.status, 200, `valid cover proxy returned ${res.status}`);
     assert.equal(res.headers.get('access-control-allow-origin'), '*', 'proxy must set CORS wildcard');
-    console.log(`✅ /api/proxy/image valid CDN returned 200 with CORS (${res.headers.get('content-type')})`);
+    assert.equal(
+      res.headers.get('content-security-policy'),
+      "default-src 'none'; sandbox",
+      'proxy must preserve strict sandbox CSP',
+    );
+    assert.equal(
+      res.headers.get('cache-control'),
+      'public, max-age=604800, immutable',
+      'proxy image should be immutably cached for 7 days',
+    );
+    const etag = res.headers.get('etag');
+    assert.ok(etag, 'proxy image should return ETag');
+    const notMod = await fetch(`${BASE}/api/proxy/image?url=${encodeURIComponent(sampleCoverUrl)}`, {
+      headers: { 'If-None-Match': etag },
+    });
+    assert.equal(notMod.status, 304, 'proxy image should return 304 for matching ETag');
+    console.log(`✅ /api/proxy/image valid CDN returned 200 + CORS + CSP + ETag/304 (${res.headers.get('content-type')})`);
   } else {
     console.log('⚠️ Skipping live image proxy test (no sample coverUrl from search)');
   }
@@ -157,11 +230,53 @@ async function run() {
     );
   }
 
-  // 9. Production static & stale-chunk recovery checks (prod server only)
+  // 9. Production static, security headers, Brotli/ETag-304 & stale-chunk recovery checks (prod server only)
   {
-    const favRes = await fetch(`${BASE}/favicon.svg`);
+    const homeRes = await fetch(`${BASE}/`, {
+      headers: { 'Accept-Encoding': 'br, gzip' },
+    });
+    assert.equal(homeRes.status, 200, '/ should return 200');
+    assert.equal(homeRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(homeRes.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+    assert.equal(homeRes.headers.get('x-frame-options'), 'SAMEORIGIN');
+    assert.ok(homeRes.headers.get('permissions-policy'), 'Permissions-Policy should be present');
+    assert.equal(homeRes.headers.get('cross-origin-opener-policy'), 'same-origin');
+    const csp = homeRes.headers.get('content-security-policy') || '';
+    assert.ok(csp.includes("script-src 'self'"), `CSP should include script-src 'self', got: ${csp}`);
+    assert.equal(homeRes.headers.get('strict-transport-security'), null, 'HSTS should be absent on plain HTTP');
+    assert.equal(homeRes.headers.get('content-encoding'), 'br', '/ should serve Brotli when accepted');
+    assert.match(homeRes.headers.get('vary') || '', /accept-encoding/i, '/ should set Vary: Accept-Encoding');
+    const homeEtag = homeRes.headers.get('etag');
+    assert.ok(homeEtag, '/ should return ETag');
+    const homeHtml = await homeRes.text();
+    assert.ok(
+      !homeHtml.includes('fonts.googleapis.com'),
+      'index.html must not contain render-blocking fonts.googleapis.com link',
+    );
+    const home304 = await fetch(`${BASE}/`, {
+      headers: { 'If-None-Match': homeEtag },
+    });
+    assert.equal(home304.status, 304, '/ should return 304 for matching ETag');
+
+    const hstsRes = await fetch(`${BASE}/`, {
+      headers: { 'X-Forwarded-Proto': 'https' },
+    });
+    assert.ok(
+      (hstsRes.headers.get('strict-transport-security') || '').includes('max-age='),
+      'HSTS should be set when X-Forwarded-Proto is https',
+    );
+
+    const favRes = await fetch(`${BASE}/favicon.svg`, {
+      headers: { 'Accept-Encoding': 'br, gzip' },
+    });
     assert.equal(favRes.status, 200, 'favicon.svg should return 200');
     assert.match(favRes.headers.get('content-type') || '', /image\/svg\+xml/);
+    const favEtag = favRes.headers.get('etag');
+    assert.ok(favEtag, 'favicon.svg should return ETag');
+    const fav304 = await fetch(`${BASE}/favicon.svg`, {
+      headers: { 'If-None-Match': favEtag },
+    });
+    assert.equal(fav304.status, 304, 'favicon.svg should return 304 for matching ETag');
 
     const staleRes = await fetch(`${BASE}/assets/CreatorStudio-stale-verify.js`);
     assert.equal(staleRes.status, 200, 'missing /assets/*.js should return recovery module');
@@ -174,7 +289,7 @@ async function run() {
 
     const missCssRes = await fetch(`${BASE}/assets/missing-verify.css`);
     assert.equal(missCssRes.status, 404, 'missing non-JS asset should return 404');
-    console.log('✅ Static favicon, stale-chunk recovery module & missing asset 404 OK');
+    console.log('✅ Security headers, CSP, HSTS, Brotli, ETag/304, non-blocking index.html & stale-chunk recovery OK');
   }
 
   console.log('\n🎉 All automated API verification checks passed!');

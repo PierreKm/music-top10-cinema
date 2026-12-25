@@ -1,5 +1,5 @@
 import type { PlaylistImportResult, SearchTrackResult } from '../../src/types/music.js';
-import { BROWSER_UA } from './urlUtils.js';
+import { assertPublicHost, BROWSER_UA, isSafePlaylistUrl } from './urlUtils.js';
 
 export function extractApplePlaylistId(url: string): string | null {
   const match = url.match(/(pl\.[a-zA-Z0-9._-]+)/);
@@ -187,19 +187,50 @@ export async function importApplePlaylist(url: string): Promise<PlaylistImportRe
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 14000);
   try {
-    const res = await fetch(url, {
-      headers: {
-        'User-Agent': BROWSER_UA,
-        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
-      },
-      signal: controller.signal,
-    });
+    let current = isSafePlaylistUrl(url);
+    if (!current) {
+      throw new Error('不支持的 Apple Music 歌单链接');
+    }
+
+    let res: Response | null = null;
+    for (let hop = 0; hop <= 3; hop++) {
+      if (!(await assertPublicHost(current.hostname))) {
+        throw new Error('已阻止不安全的歌单地址');
+      }
+      const attempt = await fetch(current.toString(), {
+        redirect: 'manual',
+        headers: {
+          'User-Agent': BROWSER_UA,
+          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+        },
+        signal: controller.signal,
+      });
+      if (attempt.status >= 300 && attempt.status < 400) {
+        attempt.body?.cancel().catch(() => {});
+        const loc = attempt.headers.get('location');
+        if (!loc) {
+          throw new Error('Apple Music 歌单重定向无效');
+        }
+        const nextSafe = isSafePlaylistUrl(new URL(loc, current).toString());
+        if (!nextSafe) {
+          throw new Error('已阻止不安全的歌单重定向');
+        }
+        current = nextSafe;
+        continue;
+      }
+      res = attempt;
+      break;
+    }
+
+    if (!res) {
+      throw new Error('Apple Music 歌单重定向次数过多');
+    }
     if (!res.ok) {
       throw new Error(`Apple Music 页面返回异常状态 (${res.status})`);
     }
     const html = await res.text();
-    return parseApplePlaylistHtml(html, url);
+    return parseApplePlaylistHtml(html, current.toString());
   } finally {
     clearTimeout(timer);
   }

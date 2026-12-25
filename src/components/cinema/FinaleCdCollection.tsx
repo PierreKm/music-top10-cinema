@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Camera, Check, LayoutGrid, Loader2, Rows3 } from 'lucide-react';
 import type { PaletteColors, TrackItem } from '../../types/music';
-import { renderCdShelfCapture } from '../../utils/cdShelfCaptureRenderer';
 import { getCdSpineTheme } from '../../utils/cdSpineTheme';
 import { getFallbackPalette } from '../../utils/colorPalette';
 import { getProxiedImageUrl } from '../../utils/mediaUrl';
@@ -471,6 +470,7 @@ export function FinaleCdCollection({
     }, 220);
 
     try {
+      const { renderCdShelfCapture } = await import('../../utils/cdShelfCaptureRenderer');
       const sourceCanvas = document.querySelector('canvas[data-gl-inits]') as HTMLCanvasElement | null;
       const { dataUrl, blob } = await renderCdShelfCapture({
         year,

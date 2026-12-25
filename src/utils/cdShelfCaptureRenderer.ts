@@ -1,3 +1,7 @@
+import '@fontsource/inter/latin-400.css';
+import '@fontsource/inter/latin-500.css';
+import '@fontsource/inter/latin-600.css';
+import '@fontsource/inter/latin-700.css';
 import type { PaletteColors, TrackItem } from '../types/music';
 import { getCdSpineTheme } from './cdSpineTheme';
 import { getFallbackPalette } from './colorPalette';
@@ -417,11 +421,17 @@ export async function renderCdShelfCapture(
 ): Promise<{ dataUrl: string; blob: Blob | null }> {
   const { year, curatorName, tracks, isExpanded, selectedRank, sourceCanvas } = options;
 
-  if (typeof document !== 'undefined' && document.fonts?.ready) {
+  if (typeof document !== 'undefined' && document.fonts) {
     let fontTimer: number | null = null;
     try {
       await Promise.race([
-        document.fonts.ready,
+        Promise.allSettled([
+          document.fonts.load('400 18px "Inter"'),
+          document.fonts.load('500 20px "Inter"'),
+          document.fonts.load('600 24px "Inter"'),
+          document.fonts.load('700 24px "Inter"'),
+          document.fonts.ready,
+        ]),
         new Promise<void>((resolve) => {
           fontTimer = window.setTimeout(resolve, 1500);
         }),
